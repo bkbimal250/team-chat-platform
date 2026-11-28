@@ -242,6 +242,15 @@ async def switch_context(
         )
 
 
+def _account_status(identity: Identity | None) -> str | None:
+    if not identity:
+        return None
+    status = identity.status
+    if isinstance(status, IdentityStatus):
+        return status.value
+    return str(status) if status is not None else None
+
+
 @router.get("/me", response_model=MeResponse)
 async def me(
     principal: Principal = Depends(current_principal), db: AsyncSession = Depends(get_session)
@@ -255,6 +264,7 @@ async def me(
             "phone_verified": bool(identity and identity.phone_verified),
             "email_verified": bool(identity and identity.email_verified),
             "email_verified_at": identity.email_verified_at if identity else None,
+            "account_status": _account_status(identity),
         },
         session={"id": principal.session.id, "device_id": principal.device.id},
         context={

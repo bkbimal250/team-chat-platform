@@ -18,6 +18,7 @@ from app.models import (
     MStatus,
     OutboxEvent,
 )
+from app.retention import creator_retention_seconds
 
 
 def direct_key(a, b):
@@ -42,6 +43,28 @@ async def resolve_contact_identity(actor, contact_id) -> UUID:
         raise DomainError(
             "CONTACT_UNAVAILABLE", "Contact authorization is unavailable.", 503
         ) from None
+
+
+async def authorize_personal_group_invitation(actor: UUID, recipient: UUID) -> None:
+    """A saved contact alone does not override the recipient's group privacy."""
+    try:
+        async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+            response = await client.post(
+                settings().user_service_url.rstrip("/")
+                + "/internal/v1/contacts/group-invitation-permission",
+                headers={"X-Internal-Service-Token": settings().internal_service_token},
+                json={"identity_id": str(actor), "target_identity_id": str(recipient)},
+            )
+        response.raise_for_status()
+        allowed = response.json().get("allowed") is True
+    except (httpx.HTTPError, ValueError, KeyError):
+        raise DomainError(
+            "GROUP_INVITATION_UNAVAILABLE", "Group invitation permission is unavailable.", 503
+        ) from None
+    if not allowed:
+        raise DomainError(
+            "GROUP_INVITATION_DENIED", "This contact does not allow group invitations.", 403
+        )
 
 
 async def blocked_between(db, user_a: UUID, user_b: UUID) -> bool:
@@ -92,6 +115,8 @@ async def event(
         "scope": "WORKSPACE" if conversation.organization_id else "PERSONAL",
         "type": conversation.type,
         "status": conversation.status,
+        "e2ee_required": conversation.e2ee_required,
+        "disappear_after_seconds": conversation.disappear_after_seconds,
         "created_at": conversation.created_at.isoformat() if conversation.created_at else None,
         "updated_at": conversation.updated_at.isoformat() if conversation.updated_at else None,
         "changed_fields": fields,
@@ -228,6 +253,7 @@ class ConversationService:
             direct_key=key,
             created_by_member_id=actor,
             status=CStatus.ACTIVE,
+            disappear_after_seconds=await creator_retention_seconds(actor),
         )
         db.add(c)
         await db.flush()
@@ -318,6 +344,7 @@ class ConversationService:
             direct_key=key,
             created_by_member_id=actor,
             status=CStatus.ACTIVE,
+            disappear_after_seconds=await creator_retention_seconds(actor),
         )
         db.add(c)
         await db.flush()
@@ -352,6 +379,7 @@ class ConversationService:
             title=title,
             description=data.description,
             created_by_member_id=actor,
+            disappear_after_seconds=await creator_retention_seconds(actor),
         )
         db.add(c)
         await db.flush()
@@ -382,8 +410,11 @@ class ConversationService:
                 continue
             if await blocked_between(db, actor, identity):
                 raise DomainError(
-                    "DIRECT_CONVERSATION_BLOCKED", "Messaging is unavailable for a participant.", 403
+                    "DIRECT_CONVERSATION_BLOCKED",
+                    "Messaging is unavailable for a participant.",
+                    403,
                 )
+            await authorize_personal_group_invitation(actor, identity)
             resolved.append(identity)
         ids = list(dict.fromkeys([actor, *resolved]))
         limit = settings().default_group_member_limit
@@ -394,10 +425,14 @@ class ConversationService:
         title = data.title.strip()
         if not title:
             raise DomainError("GROUP_TITLE_INVALID", "A group title is required.", 422)
-        for left, right in ((ids[i], ids[j]) for i in range(len(ids)) for j in range(i + 1, len(ids))):
+        for left, right in (
+            (ids[i], ids[j]) for i in range(len(ids)) for j in range(i + 1, len(ids))
+        ):
             if await blocked_between(db, left, right):
                 raise DomainError(
-                    "DIRECT_CONVERSATION_BLOCKED", "Messaging is unavailable for a participant.", 403
+                    "DIRECT_CONVERSATION_BLOCKED",
+                    "Messaging is unavailable for a participant.",
+                    403,
                 )
         c = Conversation(
             organization_id=None,
@@ -405,6 +440,7 @@ class ConversationService:
             title=title,
             description=data.description,
             created_by_member_id=actor,
+            disappear_after_seconds=await creator_retention_seconds(actor),
         )
         db.add(c)
         await db.flush()
@@ -437,7 +473,9 @@ class ConversationService:
         if mine.role == MRole.MEMBER:
             if group_settings is None or not group_settings.members_can_invite:
                 raise DomainError(
-                    "CONVERSATION_PERMISSION_DENIED", "Conversation management is not permitted.", 403
+                    "CONVERSATION_PERMISSION_DENIED",
+                    "Conversation management is not permitted.",
+                    403,
                 )
         elif group_settings and group_settings.only_admins_can_add_members:
             Authorization.manage(mine)
@@ -454,23 +492,32 @@ class ConversationService:
             .all()
         )
         added = [x for x in dict.fromkeys(ids) if x not in current]
-        if len(current) + len(added) > settings().default_group_member_limit:
+        if (
+            c.organization_id is not None
+            and len(current) + len(added) > settings().default_group_member_limit
+        ):
             raise DomainError(
                 "GROUP_MEMBER_LIMIT", "The group member limit would be exceeded.", 422
             )
         if c.organization_id is None:
-            for contact_id in added:
+            resolved = []
+            for contact_id in dict.fromkeys(ids):
                 identity = await resolve_contact_identity(actor, contact_id)
+                if identity in current or identity in resolved:
+                    continue
                 if await blocked_between(db, actor, identity):
                     raise DomainError(
                         "DIRECT_CONVERSATION_BLOCKED",
                         "Messaging is unavailable for a participant.",
                         403,
                     )
-            added = [
-                await resolve_contact_identity(actor, contact_id) for contact_id in added
-            ]
-            added = list(dict.fromkeys(added))
+                await authorize_personal_group_invitation(actor, identity)
+                resolved.append(identity)
+            added = resolved
+            if len(current) + len(added) > settings().default_group_member_limit:
+                raise DomainError(
+                    "GROUP_MEMBER_LIMIT", "The group member limit would be exceeded.", 422
+                )
         member_users = {
             member_id: await self.participant_user_id(db, c, member_id) for member_id in added
         }

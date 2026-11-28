@@ -2,8 +2,8 @@
 
 import { Toaster, toast } from "sonner";
 
-export function notify(message: string) {
-  toast.success(message);
+export function notify(message: string, options?: { duration?: number }) {
+  toast.success(message, options);
 }
 
 export function Toast() {

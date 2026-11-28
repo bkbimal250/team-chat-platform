@@ -1,5 +1,5 @@
 import { apiRequest as sessionRequest, ApiError as SessionApiError } from "@/workspace/lib/api/client";
-import { isAbortError } from "@/workspace/lib/api/abort";
+import { abortError, isAbortError } from "@/workspace/lib/api/abort";
 import { readSession } from "@/workspace/lib/auth/session";
 import { deviceInput } from "@/lib/auth/device";
 export class ApiError extends Error {
@@ -28,7 +28,9 @@ export async function apiRequest<T>(
   if (accessToken && typeof window !== "undefined" && readSession()?.access_token === accessToken) {
     try { return await sessionRequest<T>(path, init); }
     catch (error) {
-      if (isAbortError(error)) throw error;
+      if (isAbortError(error) || init.signal?.aborted) {
+        throw error instanceof Error ? error : abortError();
+      }
       if (error instanceof SessionApiError) throw new ApiError(error.code, error.message, error.status);
       throw error;
     }
@@ -40,7 +42,9 @@ export async function apiRequest<T>(
   try {
     response = await fetch(`${baseUrl}${path}`, { ...init, headers });
   } catch (error) {
-    if (isAbortError(error)) throw error;
+    if (isAbortError(error) || init.signal?.aborted) {
+      throw error instanceof Error ? error : abortError();
+    }
     throw new ApiError(
       "NETWORK_ERROR",
       "We could not reach GlobalChat. Check your connection and try again.",

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -9,6 +10,11 @@ import '../api/providers/api_providers.dart';
 import '../auth/session_storage.dart';
 
 typedef RealtimeEventHandler = void Function(Map<String, dynamic> frame);
+
+Duration reconnectDelay(int attempt) {
+  final shift = min(max(attempt, 0), 5);
+  return Duration(milliseconds: min(30_000, 1000 * (1 << shift)));
+}
 
 class RealtimeClient {
   RealtimeClient({required SessionStorage sessionStorage})
@@ -20,28 +26,52 @@ class RealtimeClient {
   final _handlers = <RealtimeEventHandler>[];
   final _subscriptions = <String>{};
   Timer? _pingTimer;
+  Timer? _reconnectTimer;
   bool _connecting = false;
+  bool _wantConnected = false;
+  bool _everReady = false;
+  int _retries = 0;
+  int _generation = 0;
 
   void addListener(RealtimeEventHandler handler) => _handlers.add(handler);
 
   void removeListener(RealtimeEventHandler handler) => _handlers.remove(handler);
 
   Future<void> connect() async {
+    if (!_wantConnected) _wantConnected = true;
     if (_channel != null || _connecting) return;
     _connecting = true;
     final token = await _sessionStorage.readAccessToken();
-    if (token == null) {
+    if (token == null || !_wantConnected) {
       _connecting = false;
       return;
     }
-    final uri = Uri.parse(
-      '${AppConfig.realtimeWssUrl}?token=${Uri.encodeQueryComponent(token)}',
-    );
-    _channel = WebSocketChannel.connect(uri);
-    _subscription = _channel!.stream.listen(
+    final generation = ++_generation;
+    final uri = Uri.parse(AppConfig.realtimeWssUrl);
+    final channel = WebSocketChannel.connect(uri);
+    _channel = channel;
+    try {
+      await channel.ready;
+      if (!_wantConnected || generation != _generation) {
+        await channel.sink.close();
+        _connecting = false;
+        return;
+      }
+      channel.sink.add(jsonEncode({
+        'version': 1,
+        'type': 'connection.authenticate.v1',
+        'access_token': token,
+      }));
+    } catch (_) {
+      _teardownChannel();
+      _connecting = false;
+      _scheduleReconnect(generation);
+      return;
+    }
+    _subscription = channel.stream.listen(
       _onData,
-      onDone: _scheduleReconnect,
-      onError: (_) => _scheduleReconnect(),
+      onDone: () => _scheduleReconnect(generation),
+      onError: (_) => _scheduleReconnect(generation),
       cancelOnError: true,
     );
     _pingTimer?.cancel();
@@ -51,9 +81,15 @@ class RealtimeClient {
     _connecting = false;
   }
 
-  void _scheduleReconnect() {
+  void _scheduleReconnect(int generation) {
     _teardownChannel();
-    Future.delayed(const Duration(seconds: 2), connect);
+    if (!_wantConnected || generation != _generation) return;
+    _reconnectTimer?.cancel();
+    final delay = reconnectDelay(_retries++);
+    _reconnectTimer = Timer(delay, () {
+      if (!_wantConnected || generation != _generation) return;
+      connect();
+    });
   }
 
   void _teardownChannel() {
@@ -68,9 +104,16 @@ class RealtimeClient {
       final frame = jsonDecode(data as String) as Map<String, dynamic>;
       final type = frame['type'] as String?;
       if (type == 'connection.ready.v1') {
+        _retries = 0;
         for (final id in _subscriptions) {
           subscribe(id);
         }
+        if (_everReady) {
+          for (final handler in List.of(_handlers)) {
+            handler({'type': 'resync_required'});
+          }
+        }
+        _everReady = true;
       } else if (type == 'connection.resync_required.v1') {
         for (final handler in List.of(_handlers)) {
           handler({'type': 'resync_required'});
@@ -125,7 +168,7 @@ class RealtimeClient {
       'distribution_id': distributionId,
       'message_type': messageType,
       'ciphertext': ciphertextB64,
-      if (targetDeviceId != null) 'target_device_id': targetDeviceId,
+      'target_device_id': ?targetDeviceId,
     });
   }
 
@@ -138,6 +181,12 @@ class RealtimeClient {
   }
 
   Future<void> disconnect() async {
+    _wantConnected = false;
+    _everReady = false;
+    _retries = 0;
+    _generation++;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     _pingTimer?.cancel();
     _pingTimer = null;
     _subscriptions.clear();

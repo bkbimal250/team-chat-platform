@@ -1,16 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../features/appearance/appearance_model.dart';
+import 'gc_chat_style.dart';
 import 'tokens/gc_colors.dart';
 import 'tokens/gc_radii.dart';
 import 'tokens/gc_typography.dart';
 
 abstract final class GcTheme {
-  static ThemeData light() => _build(Brightness.light);
-  static ThemeData dark() => _build(Brightness.dark);
+  static ThemeData light([ChatPalette? palette]) =>
+      _build(Brightness.light, palette);
+  static ThemeData dark([ChatPalette? palette]) =>
+      _build(Brightness.dark, palette);
 
-  static ThemeData _build(Brightness brightness) {
+  static ThemeData _build(Brightness brightness, ChatPalette? palette) {
     final isLight = brightness == Brightness.light;
+    final accent = palette?.accent ?? GcColors.chatAccent;
     final scheme = ColorScheme(
       brightness: brightness,
       primary: GcColors.primary,
@@ -31,6 +36,11 @@ abstract final class GcTheme {
           isLight ? GcColors.lightBackground : GcColors.darkBackground,
       dividerColor: isLight ? GcColors.lightDivider : GcColors.darkDivider,
       textTheme: GcTypography.textTheme(brightness),
+      extensions: [
+        palette == null
+            ? GcChatStyle.defaults(brightness)
+            : GcChatStyle.fromPalette(palette),
+      ],
       appBarTheme: AppBarTheme(
         elevation: 0,
         scrolledUnderElevation: 0,
@@ -46,22 +56,22 @@ abstract final class GcTheme {
         height: 64,
         backgroundColor:
             isLight ? GcColors.lightSurface : GcColors.darkSurface,
-        indicatorColor: GcColors.primary.withValues(alpha: 0.12),
+        indicatorColor: accent.withValues(alpha: 0.14),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
             fontSize: 12,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             color: selected
-                ? GcColors.primary
+                ? accent
                 : (isLight
                     ? GcColors.lightTextSecondary
                     : GcColors.darkTextSecondary),
           );
         }),
       ),
-      floatingActionButtonTheme: const FloatingActionButtonThemeData(
-        backgroundColor: GcColors.primary,
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: accent,
         foregroundColor: Colors.white,
         elevation: 2,
       ),

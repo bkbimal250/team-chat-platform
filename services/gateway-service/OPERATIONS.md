@@ -22,8 +22,7 @@
 | `UPSTREAM_CONNECT_TIMEOUT_SECONDS` | 3 | Per upstream connection. |
 | `UPSTREAM_READ_TIMEOUT_SECONDS` | 15 | Per upstream response. |
 | `UPSTREAM_IDEMPOTENT_RETRIES` | 1 | Extra attempt for `GET`/`HEAD` on connect/timeout errors only. |
-| `RATE_LIMIT_AUTH_PER_MINUTE` | 20 | Per IP on auth/login/OTP/registration/password paths. |
-| `RATE_LIMIT_API_PER_MINUTE` | 300 | Per IP on other `/api/v1/**` routes. |
+| `RATE_LIMIT_AUTH_PER_MINUTE` | 20 | Per IP on auth/login/OTP/registration/password paths. Non-auth API and chat requests are not capped by the gateway. |
 
 Redis rate limiting fails **open** if Redis errors. Downstream `429` responses are forwarded unchanged.
 

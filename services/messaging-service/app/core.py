@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     jwt_audience: str = "team-chat-platform"
     conversation_service_url: str = "http://conversation-service:8003"
     user_service_url: str = "http://user-service:8002"
+    identity_service_url: str = "http://identity-service:8001"
     internal_service_token: str = Field(default="local-development-token-32chars-minimum")
 
     @model_validator(mode="after")

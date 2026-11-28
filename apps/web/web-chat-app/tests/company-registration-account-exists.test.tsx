@@ -38,16 +38,10 @@ it("explains an existing company account and offers sign in", async () => {
   await user.type(screen.getByLabelText("Owner name"), "Avery Owner");
   await user.type(screen.getByLabelText("Email"), "owner@example.test");
   await user.type(screen.getByLabelText("Phone number"), "9876543210");
-  await user.click(screen.getByRole("button", { name: "Continue" }));
-  await user.type(screen.getByLabelText("Password"), "A secure password 123!");
-  await user.type(
-    screen.getByLabelText("Confirm password"),
-    "A secure password 123!",
-  );
-  await user.click(screen.getByRole("button", { name: "Create company" }));
+  await user.click(screen.getByRole("button", { name: "Request verification code" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain(
-    "An account already exists for this email. Sign in to your workspace instead.",
+    "An account already exists for this email or phone. Sign in instead.",
   );
   expect(
     screen.getByRole("link", { name: "Sign in instead" }).getAttribute("href"),

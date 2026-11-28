@@ -123,6 +123,20 @@ services:
       <<: *rabbit
       ACCESS_TOKEN_PRIVATE_KEY: ${ACCESS_TOKEN_PRIVATE_KEY}
       ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY}
+      ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-900}
+      AUTH_PHONE_OTP_ENABLED: ${AUTH_PHONE_OTP_ENABLED:-false}
+      OTP_PROVIDER: ${OTP_PROVIDER:-vonage_verify}
+      VONAGE_API_KEY: ${VONAGE_API_KEY:-}
+      VONAGE_API_SECRET: ${VONAGE_API_SECRET:-}
+      VONAGE_BRAND: ${VONAGE_BRAND:-GlobalChat}
+      SMS_PROVIDER: ${SMS_PROVIDER:-}
+      SMS_API_BASE_URL: ${SMS_API_BASE_URL:-}
+      SMS_USERNAME: ${SMS_USERNAME:-}
+      SMS_API_KEY: ${SMS_API_KEY:-}
+      SMS_ROUTE: ${SMS_ROUTE:-}
+      SMS_SENDER_ID: ${SMS_SENDER_ID:-}
+      SMS_TEMPLATE_ID: ${SMS_TEMPLATE_ID:-}
+      SMS_MESSAGE_TEMPLATE: ${SMS_MESSAGE_TEMPLATE:-}
       ORGANIZATION_SERVICE_URL: http://organization-service:8000
       USER_SERVICE_URL: http://user-service:8002
       SERVICE_AUTH_TOKEN: ${SERVICE_AUTH_TOKEN}
@@ -368,6 +382,38 @@ services:
       media-service: { condition: service_healthy }
     networks: [internal]
 
+  messaging-expiry:
+    <<: *restart
+    image: ghcr.io/bkbimal250/messaging-service:${IMAGE_TAG:?Set IMAGE_TAG to a published commit SHA}
+    command: ["python", "-m", "app.expire_runner"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URLENCODED}@postgres:5432/teamchat_message_db
+      MESSAGE_EXPIRY_INTERVAL_SECONDS: ${MESSAGE_EXPIRY_INTERVAL_SECONDS:-60}
+      <<: [*rabbit, *jwt-public, *internal-token]
+    depends_on:
+      messaging-service: { condition: service_healthy }
+    networks: [internal]
+
+  media-cleanup:
+    <<: *restart
+    image: ghcr.io/bkbimal250/media-service:${IMAGE_TAG:?Set IMAGE_TAG to a published commit SHA}
+    command: ["python", "-m", "app.cleanup_runner"]
+    environment:
+      APP_ENV: production
+      MEDIA_STORAGE_BACKEND: s3
+      AWS_REGION: ${AWS_REGION}
+      MEDIA_S3_BUCKET: ${MEDIA_S3_BUCKET}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      MEDIA_S3_ENDPOINT_URL: ${MEDIA_S3_ENDPOINT_URL:-}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URLENCODED}@postgres:5432/teamchat_media_db
+      MEDIA_CLEANUP_INTERVAL_SECONDS: ${MEDIA_CLEANUP_INTERVAL_SECONDS:-3600}
+      <<: *rabbit
+    depends_on:
+      media-service: { condition: service_healthy }
+    networks: [internal]
+
   media-consumer:
     <<: *restart
     image: ghcr.io/bkbimal250/media-service:${IMAGE_TAG:?Set IMAGE_TAG to a published commit SHA}
@@ -480,7 +526,7 @@ services:
       REALTIME_PUBLIC_WSS_URL: ${REALTIME_PUBLIC_WSS_URL}
       REDIS_URL: redis://redis:6379/0
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
-      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-false}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
     depends_on:
       organization-service: { condition: service_healthy }
       identity-service: { condition: service_healthy }

@@ -96,6 +96,7 @@ class PublicDeviceE2eeResponse(BaseModel):
     status: str
     registration_id: int | None = None
     key_version: int | None = None
+    keys_published: bool = False
     identity_key_fingerprint: str | None = None
     rotated_at: datetime | None = None
 

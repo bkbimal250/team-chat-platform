@@ -16,3 +16,7 @@ Bundle fetch atomically consumes one one-time pre-key when available.
 Revoking a device deletes its E2EE rows.
 
 Gateway routes `/api/v1/users/{uuid}/devices` and `/api/v1/e2ee/*` to Identity (see gateway `routing.py`).
+
+Linked devices: each browser/installation keeps its own backend device UUID and Signal identity key. Password or OTP login with a new `installation_id` creates a new ACTIVE device and must not reuse another installation's UUID or private keys. QR linking still requires `authorize` then `consume`; consume without authorization is rejected. `GET /users/{id}/devices` returns every ACTIVE device so senders can encrypt to all of them except the originating device.
+
+Messaging history, message GET, and realtime `message.created.v1` / `message.edited.v1` return only the authenticated device's ciphertext (`e2ee.device_payloads` filtered by JWT `did`). When this device has no copy, `e2ee.unavailable_reason` is `MISSING_DEVICE_COPY` — clients must not invent plaintext. Send/edit returns `E2EE_DEVICE_FANOUT_INCOMPLETE` if an ACTIVE keyed participant device is omitted.

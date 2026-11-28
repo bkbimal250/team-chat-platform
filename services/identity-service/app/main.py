@@ -26,6 +26,7 @@ from app.core.config import get_settings
 from app.core.errors import DomainError, domain_error_handler
 from app.core.logging import configure_logging
 from app.db.session import SessionLocal, engine
+from app.security.session_denylist import bind_session_denylist
 
 settings = get_settings()
 
@@ -38,7 +39,9 @@ async def lifespan(app: FastAPI):
         max_connections=settings.redis_max_connections,
         decode_responses=True,
     )
+    bind_session_denylist(app.state.redis)
     yield
+    bind_session_denylist(None)
     await app.state.redis.aclose()
     await engine.dispose()
 

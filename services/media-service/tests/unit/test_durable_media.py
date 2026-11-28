@@ -21,8 +21,8 @@ from app.storage import FakePrivateStorage, ObjectInfo, StorageError
 
 
 @pytest.fixture
-async def durable(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'media.db'}")
+async def durable():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -80,6 +80,23 @@ async def test_processed_event_and_reference_are_durable_and_idempotent(durable)
     async with sessions() as session:
         assert await session.scalar(select(func.count()).select_from(ProcessedEvent)) == 1
         assert await session.scalar(select(func.count()).select_from(MediaReference)) == 1
+
+
+@pytest.mark.asyncio
+async def test_complete_does_not_reload_or_wipe_unrelated_media(durable):
+    service, sessions = durable
+    first_principal, first_request = context()
+    second_principal, second_request = context()
+    first = await service.initiate(first_principal, first_request, "one")
+    second = await service.initiate(second_principal, second_request, "two")
+    key = (service.policy.bucket, first["object_key"])
+    service.storage.objects[key] = ObjectInfo(5, "image/jpeg")
+    rebuilt = DurableMediaService(service.storage, service.policy, sessions)
+    await rebuilt.complete(first_principal, first["media_id"], "one")
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(Media)) == 2
+        assert await session.get(Media, second["media_id"])
+        assert (await session.get(Media, first["media_id"])).status.value == "READY"
 
 
 @pytest.mark.asyncio

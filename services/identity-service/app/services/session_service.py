@@ -18,6 +18,7 @@ from app.models.models import (
 )
 from app.schemas.api import DeviceInput, TokenResponse
 from app.security.hashing import opaque_token, token_hash
+from app.security.session_denylist import mark_session_revoked
 from app.security.tokens import issue_access_token
 from app.services.audit import audit_and_event
 
@@ -293,3 +294,4 @@ class SessionService:
             session_id=session.id,
             ip_address=ip,
         )
+        await mark_session_revoked(session.id, get_settings().access_token_ttl_seconds)

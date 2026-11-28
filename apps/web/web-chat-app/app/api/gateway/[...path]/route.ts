@@ -1,8 +1,14 @@
+import { resolveGatewayBaseUrl } from "@/lib/api/gateway-url";
+
 async function proxy(request: Request) {
-  const base = process.env.NEXT_PUBLIC_API_URL;
+  const base = resolveGatewayBaseUrl();
   if (!base)
     return Response.json(
-      { message: "Gateway URL is not configured." },
+      {
+        message:
+          "Gateway URL is not configured. Set GATEWAY_URL or NEXT_PUBLIC_API_URL (local: http://127.0.0.1:8008).",
+        code: "GATEWAY_NOT_CONFIGURED",
+      },
       { status: 503 },
     );
   const url = new URL(request.url);
@@ -16,7 +22,7 @@ async function proxy(request: Request) {
   }
   try {
     const response = await fetch(
-      `${base.replace(/\/$/, "")}${path}${url.search}`,
+      `${base}${path}${url.search}`,
       {
         method: request.method,
         headers,
@@ -44,9 +50,18 @@ async function proxy(request: Request) {
         },
       },
     );
-  } catch {
+  } catch (error) {
+    const detail =
+      process.env.NODE_ENV === "development" && error instanceof Error
+        ? error.message
+        : undefined;
     return Response.json(
-      { message: "Gateway is unavailable." },
+      {
+        message:
+          "Gateway is unavailable. Start local APIs (python scripts/local/dev.py start).",
+        code: "GATEWAY_UNREACHABLE",
+        ...(detail ? { detail } : {}),
+      },
       { status: 502 },
     );
   }

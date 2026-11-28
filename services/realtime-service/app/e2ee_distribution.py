@@ -15,7 +15,7 @@ class E2eeDistributionBroadcaster:
             "type": "e2ee.sender_key_distribution.v1",
             "payload": {
                 "conversation_id": str(conversation_id),
-                "sender_user_id": str(connection.principal.user_id),
+                "sender_user_id": str(connection.principal.identity_id),
                 "sender_device_id": str(connection.principal.device_id),
                 **payload,
             },
@@ -29,7 +29,7 @@ class E2eeDistributionBroadcaster:
             else self.registry.recipients(org, conversation_id)
         )
         for target in recipients:
-            if target.principal.member_id == sender_member:
+            if target.principal.device_id == connection.principal.device_id:
                 continue
             try:
                 await self.authorize(target.principal, conversation_id)

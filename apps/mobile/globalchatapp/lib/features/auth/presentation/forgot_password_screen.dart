@@ -18,6 +18,7 @@ class ForgotPasswordScreen extends ConsumerStatefulWidget {
 class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   final _email = TextEditingController();
   String? _devToken;
+  var _busy = false;
 
   @override
   void dispose() {
@@ -26,13 +27,23 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     final email = _email.text.trim();
-    if (email.isEmpty) return;
+    if (email.isEmpty || !email.contains('@')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid email address')),
+      );
+      return;
+    }
+    setState(() => _busy = true);
     final repo = ref.read(authRepositoryProvider);
     try {
       final dev = await repo.forgotPassword(email: email);
-      setState(() => _devToken = dev);
       if (!mounted) return;
+      setState(() {
+        _devToken = dev;
+        _busy = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -42,6 +53,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
       );
     } catch (e) {
       if (!mounted) return;
+      setState(() => _busy = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.toString())),
       );
@@ -55,6 +67,10 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     return AuthScaffold(
       title: 'Forgot password',
       subtitle: 'We never reveal whether an email is registered.',
+      footer: TextButton(
+        onPressed: () => context.pop(),
+        child: const Text('Back to sign in'),
+      ),
       child: Column(
         children: [
           TextField(
@@ -76,14 +92,12 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
           ],
           const SizedBox(height: GcSpacing.md),
           FilledButton(
-            onPressed: auth.status == AuthStatus.authenticating ? null : _submit,
-            child: const Text('Send reset link'),
+            onPressed: _busy || auth.status == AuthStatus.authenticating
+                ? null
+                : _submit,
+            child: Text(_busy ? 'Preparing…' : 'Send reset link'),
           ),
         ],
-      ),
-      footer: TextButton(
-        onPressed: () => context.pop(),
-        child: const Text('Back to sign in'),
       ),
     );
   }

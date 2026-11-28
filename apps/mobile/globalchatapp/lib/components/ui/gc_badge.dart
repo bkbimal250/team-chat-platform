@@ -16,7 +16,7 @@ class GcBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: GcColors.primary,
+        color: GcColors.chatAccent,
         borderRadius: BorderRadius.circular(GcRadii.pill),
       ),
       child: Text(

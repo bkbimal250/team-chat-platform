@@ -15,6 +15,9 @@ class Db:
     async def scalar(self, _):
         return next(self.values)
 
+    async def get(self, _model, _key):
+        return SimpleNamespace(e2ee_required=False)
+
     async def scalars(self, _):
         return SimpleNamespace(all=lambda: [])
 

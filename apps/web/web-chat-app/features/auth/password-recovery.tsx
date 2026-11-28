@@ -26,9 +26,12 @@ export function ForgotPassword() {
   const [busy, setBusy] = useState(false);
   const [complete, setComplete] = useState(false);
   const [error, setError] = useState("");
+  const pending = useRef(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (pending.current) return;
+    pending.current = true;
     setBusy(true);
     setError("");
     try {
@@ -45,6 +48,7 @@ export function ForgotPassword() {
           : "Unable to prepare reset instructions.",
       );
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -75,6 +79,7 @@ export function ForgotPassword() {
           <label className="block">
             Email
             <input
+              name="email"
               required
               type="email"
               autoComplete="email"
@@ -117,6 +122,7 @@ export function ResetPassword() {
   const [busy, setBusy] = useState(false);
   const [complete, setComplete] = useState(false);
   const [error, setError] = useState("");
+  const [show, setShow] = useState(false);
   const pending = useRef(false);
 
   async function submit(event: FormEvent) {
@@ -178,10 +184,11 @@ export function ResetPassword() {
           <label className="block">
             New password
             <input
+              name="newPassword"
               required
               minLength={12}
               maxLength={128}
-              type="password"
+              type={show ? "text" : "password"}
               autoComplete="new-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
@@ -191,16 +198,25 @@ export function ResetPassword() {
           <label className="block">
             Confirm password
             <input
+              name="confirmPassword"
               required
               minLength={12}
               maxLength={128}
-              type="password"
+              type={show ? "text" : "password"}
               autoComplete="new-password"
               value={confirm}
               onChange={(event) => setConfirm(event.target.value)}
               className="mt-2 w-full rounded-xl border bg-transparent p-3 focus:ring-2 focus:ring-indigo-500"
             />
           </label>
+          <button
+            type="button"
+            aria-pressed={show}
+            onClick={() => setShow(!show)}
+            className="text-sm underline"
+          >
+            {show ? "Hide passwords" : "Show passwords"}
+          </button>
           {error && (
             <p role="alert" className="text-sm text-rose-700">
               {error}

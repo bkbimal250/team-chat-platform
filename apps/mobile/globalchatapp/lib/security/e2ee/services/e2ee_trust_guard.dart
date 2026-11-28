@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import '../exceptions/e2ee_exception.dart';
 import '../models/e2ee_protocol_address.dart';

@@ -19,15 +19,20 @@ TABLES = (
 def upgrade():
     for table in TABLES:
         op.alter_column(table, "organization_id", nullable=True)
-    op.drop_constraint(
-        "conversation_read_projections_pkey", "conversation_read_projections", type_="primary"
-    )
+    pk = sa.inspect(op.get_bind()).get_pk_constraint("conversation_read_projections")
+    constrained = set(pk.get("constrained_columns") or [])
     op.alter_column("conversation_read_projections", "organization_id", nullable=True)
-    op.create_primary_key(
-        "conversation_read_projections_pkey",
-        "conversation_read_projections",
-        ["conversation_id", "member_id"],
-    )
+    if "organization_id" in constrained:
+        op.drop_constraint(
+            "conversation_read_projections_pkey",
+            "conversation_read_projections",
+            type_="primary",
+        )
+        op.create_primary_key(
+            "conversation_read_projections_pkey",
+            "conversation_read_projections",
+            ["conversation_id", "member_id"],
+        )
     if "personal_direct_unique" not in {
         x["name"] for x in sa.inspect(op.get_bind()).get_indexes("conversations")
     }:

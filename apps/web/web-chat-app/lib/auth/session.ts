@@ -1,3 +1,13 @@
+import {
+  resetE2eeRuntimeState,
+  wipeE2eeForLogout,
+} from "@/lib/e2ee/lifecycle";
+
+export type ClearSessionOptions = {
+  /** Remove local Signal keys (device revoke). Default false — normal logout keeps history decryptable. */
+  wipeLocalE2eeKeys?: boolean;
+};
+
 const key = "globalchat.session";
 type Session = { access_token: string; refresh_token: string | null };
 
@@ -38,8 +48,13 @@ export function hasSession() {
   return Boolean(readRaw());
 }
 
-export function clearSession() {
+export function clearSession(options?: ClearSessionOptions) {
   if (!canUseStorage()) return;
+  if (options?.wipeLocalE2eeKeys) {
+    wipeE2eeForLogout(getDeviceId());
+  } else {
+    resetE2eeRuntimeState();
+  }
   localStorage.removeItem(key);
   sessionStorage.removeItem(key);
 }
@@ -48,15 +63,28 @@ export function getAccessToken(): string | null {
   return readStoredSession()?.access_token ?? null;
 }
 
-export function getMemberId(): string | null {
+function decodeClaims(): Record<string, string> | null {
   const token = getAccessToken();
   if (!token) return null;
   try {
-    const claims = JSON.parse(
+    return JSON.parse(
       atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")),
-    ) as { mid?: string; org?: string; sub?: string };
-    return claims.mid ?? (!claims.org ? claims.sub ?? null : null);
+    ) as Record<string, string>;
   } catch {
     return null;
   }
+}
+
+export function getMemberId(): string | null {
+  const claims = decodeClaims();
+  if (!claims) return null;
+  return claims.mid ?? (!claims.org ? claims.sub ?? null : null);
+}
+
+export function getIdentityId(): string | null {
+  return decodeClaims()?.sub ?? null;
+}
+
+export function getDeviceId(): string | null {
+  return decodeClaims()?.did ?? null;
 }

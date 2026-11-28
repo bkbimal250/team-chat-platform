@@ -50,12 +50,11 @@ return 0
 
 
 async def rate_limit(request, identity_id, count=0):
-    ip = request.client.host if request.client else "unknown"
-    keys = [f"contacts:requests:identity:{identity_id}", f"contacts:requests:ip:{ip}"]
-    args = [1, 60, 60, 1, 120, 60]
+    keys = [f"contacts:requests:identity:{identity_id}"]
+    args = [1, 60, 60]
     if count:
-        keys += [f"contacts:numbers:identity:{identity_id}", f"contacts:numbers:ip:{ip}"]
-        args += [count, 50, 3600, count, 100, 3600]
+        keys += [f"contacts:numbers:identity:{identity_id}"]
+        args += [count, 50, 3600]
     try:
         retry = await request.app.state.contact_redis.eval(LIMIT_SCRIPT, len(keys), *keys, *args)
     except Exception:

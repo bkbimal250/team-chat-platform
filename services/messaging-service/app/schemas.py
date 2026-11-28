@@ -28,11 +28,13 @@ class SendMessage(BaseModel):
 
     @model_validator(mode="after")
     def content(self):
-        if self.forward_from_message_id is not None:
-            return self
         if self.type == "E2EE":
-            if self.text or self.media_id or not self.e2ee:
-                raise ValueError("E2EE messages require e2ee envelope only")
+            if self.text or not self.e2ee or self.forward_from_message_id:
+                raise ValueError(
+                    "E2EE messages require an envelope without plaintext or forwarding"
+                )
+            return self
+        if self.forward_from_message_id is not None:
             return self
         if self.type == "TEXT":
             if not self.text or not self.text.strip() or self.media_id or self.e2ee:

@@ -14,7 +14,6 @@ class FirebaseMessagingService {
   StreamSubscription<RemoteMessage>? _openedSubscription;
 
   Future<String?> initialize() async {
-    await messaging.requestPermission();
     FirebaseMessaging.onBackgroundMessage(firebaseBackgroundHandler);
     _tokenRefreshSubscription ??= tokenRefresh.listen((_) {});
     _foregroundSubscription ??= foreground.listen((_) {});

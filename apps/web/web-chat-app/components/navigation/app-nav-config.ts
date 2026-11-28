@@ -107,14 +107,45 @@ export type SettingsMenuItem = {
   label: string;
   page: string;
   icon: LucideIcon;
+  description?: string;
 };
 
 export const settingsMenuItems: SettingsMenuItem[] = [
-  { label: "Profile", page: "Profile", icon: User },
-  { label: "Account", page: "Settings / Account", icon: User },
-  { label: "Privacy", page: "Settings / Privacy", icon: Shield },
-  { label: "Notifications", page: "Settings / Notifications", icon: Bell },
-  { label: "Devices", page: "Linked Devices", icon: Smartphone },
-  { label: "Appearance", page: "Settings / Appearance", icon: Palette },
+  {
+    label: "Profile",
+    page: "Profile",
+    icon: User,
+    description: "Name, photo, and about",
+  },
+  {
+    label: "Account",
+    page: "Settings / Account",
+    icon: User,
+    description: "Verification, devices, and sign out",
+  },
+  {
+    label: "Privacy",
+    page: "Settings / Privacy",
+    icon: Shield,
+    description: "Visibility, read receipts, discovery",
+  },
+  {
+    label: "Notifications",
+    page: "Settings / Notifications",
+    icon: Bell,
+    description: "Messages, groups, sounds, previews",
+  },
+  {
+    label: "Devices",
+    page: "Linked Devices",
+    icon: Smartphone,
+    description: "Sessions and encryption keys",
+  },
+  {
+    label: "Appearance",
+    page: "Settings / Appearance",
+    icon: Palette,
+    description: "Themes, colors, and chat wallpapers",
+  },
   { label: "Help", page: "Settings / Help", icon: HelpCircle },
 ];

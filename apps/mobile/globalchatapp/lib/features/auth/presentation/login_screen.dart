@@ -18,6 +18,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   var _obscure = true;
+  var _busy = false;
 
   @override
   void dispose() {
@@ -27,6 +28,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     final email = _email.text.trim();
     final password = _password.text;
     if (email.isEmpty || password.isEmpty) {
@@ -35,21 +37,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       );
       return;
     }
+    if (!email.contains('@') || !email.contains('.')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid email address')),
+      );
+      return;
+    }
+    setState(() => _busy = true);
     final ok = await ref
         .read(authControllerProvider.notifier)
         .login(email, password);
-    if (!mounted || !ok) return;
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!ok) return;
     context.go('/device-setup');
   }
 
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
-    final loading = auth.status == AuthStatus.authenticating;
+    final loading = _busy || auth.status == AuthStatus.authenticating;
 
     return AuthScaffold(
       title: 'Sign in',
       subtitle: 'Personal or workspace account — no org required.',
+      footer: TextButton(
+        onPressed: () => context.push('/register'),
+        child: const Text('Create a personal account'),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -104,14 +119,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             child: const Text('Forgot password?'),
           ),
           TextButton(
-            onPressed: () => context.push('/otp-login'),
+            onPressed: loading ? null : () => context.push('/otp-login'),
             child: const Text('Sign in with phone OTP'),
           ),
+          TextButton(
+            onPressed: loading ? null : () => context.push('/qr-login'),
+            child: const Text('Link with QR'),
+          ),
         ],
-      ),
-      footer: TextButton(
-        onPressed: () => context.push('/register'),
-        child: const Text('Create a personal account'),
       ),
     );
   }

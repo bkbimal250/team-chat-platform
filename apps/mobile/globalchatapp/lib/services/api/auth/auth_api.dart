@@ -121,11 +121,82 @@ class AuthApi {
     return MeResponseDto.fromJson(response.data!);
   }
 
+  Future<Map<String, dynamic>> startCompanyRegistration({
+    required String companyName,
+    required String ownerName,
+    required String email,
+    required String phone,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/registration/company/start',
+      data: {
+        'company_name': companyName,
+        'owner_name': ownerName,
+        'email': email,
+        'phone': phone,
+      },
+    );
+    return response.data!;
+  }
+
+  Future<Map<String, dynamic>> resendCompanyRegistration({
+    required String registrationId,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/registration/company/resend',
+      data: {'registration_id': registrationId},
+    );
+    return response.data!;
+  }
+
+  Future<TokenResponseDto> verifyCompanyRegistration({
+    required String registrationId,
+    required String otp,
+    required DeviceInputDto device,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/registration/company/verify',
+      data: {
+        'registration_id': registrationId,
+        'otp': otp,
+        'device': device.toJson(),
+      },
+      options: _client.idempotentPost(idempotencyKey: const Uuid().v4()),
+    );
+    return TokenResponseDto.fromJson(response.data!);
+  }
+
+  Future<Map<String, dynamic>> createQrChallenge(DeviceInputDto device) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/qr/challenges',
+      data: device.toJson(),
+    );
+    return response.data!;
+  }
+
+  Future<Map<String, dynamic>> qrChallengeStatus(String challengeId) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/auth/qr/challenges/$challengeId/status',
+    );
+    return response.data!;
+  }
+
+  Future<TokenResponseDto> consumeQrChallenge({
+    required String challengeId,
+    required String secret,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/qr/challenges/$challengeId/consume',
+      data: {'secret': secret},
+    );
+    return TokenResponseDto.fromJson(response.data!);
+  }
+
   Future<TokenResponseDto> switchContext({String? organizationId}) async {
     final response = await _dio.post<Map<String, dynamic>>(
       '/api/v1/auth/context',
       data: {
-        if (organizationId != null) 'organization_id': organizationId,
+        'organization_id': ?organizationId,
       },
       options: _client.idempotentPost(idempotencyKey: const Uuid().v4()),
     );

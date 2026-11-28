@@ -6,6 +6,7 @@ class PublicDeviceE2eeDto {
     required this.status,
     this.registrationId,
     this.keyVersion,
+    this.keysPublished,
     this.identityKeyFingerprint,
     this.rotatedAt,
   });
@@ -16,6 +17,7 @@ class PublicDeviceE2eeDto {
   final String status;
   final int? registrationId;
   final int? keyVersion;
+  final bool? keysPublished;
   final String? identityKeyFingerprint;
   final DateTime? rotatedAt;
 
@@ -27,6 +29,7 @@ class PublicDeviceE2eeDto {
         status: json['status'] as String,
         registrationId: (json['registration_id'] as num?)?.toInt(),
         keyVersion: (json['key_version'] as num?)?.toInt(),
+        keysPublished: json['keys_published'] as bool?,
         identityKeyFingerprint: json['identity_key_fingerprint'] as String?,
         rotatedAt: json['rotated_at'] != null
             ? DateTime.parse(json['rotated_at'] as String)

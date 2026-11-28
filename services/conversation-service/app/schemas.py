@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.retention import RETENTION_TIMERS as DISAPPEAR_TIMERS
+
 
 class DirectIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -45,3 +47,8 @@ class StateIn(BaseModel):
     muted_until: datetime | None = None
     is_muted_forever: bool | None = None
     notification_level: str | None = Field(None, pattern="^(ALL|MENTIONS|NONE)$")
+
+
+class DisappearIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    disappear_after_seconds: int | None = None

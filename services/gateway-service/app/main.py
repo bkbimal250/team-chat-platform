@@ -17,6 +17,7 @@ from app.rate_limit import (
 )
 from app.routing import normalize_path, owner_for
 from app.security_headers import SecurityHeadersMiddleware
+from app.session_denylist import REVOKED, UNAVAILABLE, check_access_token
 
 REQUEST_HEADERS = {
     "accept",
@@ -77,6 +78,7 @@ def create_app(
     settings: Settings | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     rate_limit_store=None,
+    redis=None,
 ) -> FastAPI:
     config = settings or Settings()
 
@@ -96,19 +98,30 @@ def create_app(
         )
         app.state.ready = True
         app.state.config = config
-        app.state.redis = None
+        app.state.redis = redis
+        owned_redis = False
+        if app.state.redis is None and config.redis_url:
+            app.state.redis = Redis.from_url(
+                config.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=1,
+                socket_timeout=1,
+                retry_on_timeout=True,
+                health_check_interval=15,
+            )
+            owned_redis = True
         app.state.rate_limit_store = rate_limit_store
-        if app.state.rate_limit_store is None and config.rate_limit_enabled and config.redis_url:
-            app.state.redis = Redis.from_url(config.redis_url, decode_responses=False)
-            app.state.rate_limit_store = RedisRateLimitStore(app.state.redis)
-        elif app.state.rate_limit_store is None and config.rate_limit_enabled:
-            app.state.rate_limit_store = MemoryRateLimitStore()
+        if app.state.rate_limit_store is None and config.rate_limit_enabled:
+            if app.state.redis is not None:
+                app.state.rate_limit_store = RedisRateLimitStore(app.state.redis)
+            else:
+                app.state.rate_limit_store = MemoryRateLimitStore()
         try:
             yield
         finally:
             app.state.ready = False
             await app.state.upstreams.aclose()
-            if app.state.redis is not None:
+            if owned_redis and app.state.redis is not None:
                 await app.state.redis.aclose()
 
     app = FastAPI(title="GlobalChat API Gateway", version="1.0.0", lifespan=lifespan)
@@ -131,13 +144,41 @@ def create_app(
                 enabled=config.rate_limit_enabled,
                 auth_limit=config.rate_limit_auth_per_minute,
                 auth_window=config.rate_limit_window_seconds,
-                api_limit=config.rate_limit_api_per_minute,
-                api_window=config.rate_limit_window_seconds,
             )
         except Exception:
             blocked = None
         if blocked is not None:
             return blocked
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def gateway_session_denylist(request: Request, call_next):
+        path = normalize_path(request.url.path)
+        status = await check_access_token(
+            getattr(request.app.state, "redis", None),
+            request.headers.get("authorization"),
+            path,
+            required=config.app_env == "production",
+        )
+        correlation_id = _safe_correlation_id(request.headers.get("x-correlation-id"))
+        if status == REVOKED:
+            return JSONResponse(
+                {
+                    "detail": "Session is no longer active",
+                    "code": "SESSION_REVOKED",
+                    "correlation_id": correlation_id,
+                },
+                status_code=401,
+            )
+        if status == UNAVAILABLE:
+            return JSONResponse(
+                {
+                    "detail": "Session revocation status is unavailable",
+                    "code": "SESSION_REVOCATION_UNAVAILABLE",
+                    "correlation_id": correlation_id,
+                },
+                status_code=503,
+            )
         return await call_next(request)
 
     @app.get("/health/live", include_in_schema=False)
@@ -147,11 +188,19 @@ def create_app(
     @app.get("/health/ready", include_in_schema=False)
     async def ready(request: Request) -> JSONResponse:
         initialized = bool(getattr(request.app.state, "ready", False))
+        redis_ok = True
+        redis = getattr(request.app.state, "redis", None)
+        if redis is not None:
+            try:
+                await asyncio.wait_for(redis.ping(), timeout=0.1)
+            except Exception:
+                redis_ok = False
+        ready = initialized and redis_ok
         payload = {
-            "status": "ready" if initialized else "not_ready",
+            "status": "ready" if ready else "not_ready",
             "rate_limit_enabled": config.rate_limit_enabled,
         }
-        return JSONResponse(payload, status_code=200 if initialized else 503)
+        return JSONResponse(payload, status_code=200 if ready else 503)
 
     @app.get("/api/v1/platform/services")
     async def service_status(request: Request):

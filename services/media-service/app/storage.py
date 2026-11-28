@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 logger = logging.getLogger(__name__)
@@ -58,7 +59,17 @@ class S3PrivateStorage:
 
     def __init__(self, *, region: str, bucket: str, endpoint_url: str | None = None, client=None):
         self.bucket = bucket
-        self.client = client or boto3.client("s3", region_name=region, endpoint_url=endpoint_url)
+        self.client = client or boto3.client(
+            "s3",
+            region_name=region,
+            endpoint_url=endpoint_url,
+            config=Config(
+                signature_version="s3v4",
+                connect_timeout=5,
+                read_timeout=30,
+                retries={"mode": "standard", "total_max_attempts": 3},
+            ),
+        )
 
     @staticmethod
     def _seconds(expires: datetime | int) -> int:
@@ -101,7 +112,11 @@ class S3PrivateStorage:
                 return None
             raise
         metadata = response.get("Metadata") or {}
-        checksum = response.get("ChecksumSHA256") or metadata.get("sha256") or metadata.get("checksum_sha256")
+        checksum = (
+            response.get("ChecksumSHA256")
+            or metadata.get("sha256")
+            or metadata.get("checksum_sha256")
+        )
         return ObjectInfo(
             int(response["ContentLength"]),
             response.get("ContentType", ""),
@@ -149,13 +164,17 @@ class S3PrivateStorage:
         )
 
     async def list_parts(self, bucket: str, key: str, upload_id: str) -> list[dict]:
-        response = await self._call(
-            "list_parts", self.client.list_parts, Bucket=bucket, Key=key, UploadId=upload_id
-        )
-        return [
-            {"part_number": item["PartNumber"], "etag": item["ETag"], "size": item["Size"]}
-            for item in response.get("Parts", [])
-        ]
+        def read_parts():
+            pages = self.client.get_paginator("list_parts").paginate(
+                Bucket=bucket, Key=key, UploadId=upload_id
+            )
+            return [
+                {"part_number": item["PartNumber"], "etag": item["ETag"], "size": item["Size"]}
+                for page in pages
+                for item in page.get("Parts", [])
+            ]
+
+        return await self._call("list_parts", read_parts)
 
     async def complete_multipart_upload(
         self, bucket: str, key: str, upload_id: str, parts: list[dict]

@@ -54,6 +54,7 @@ class S3Client:
 
 def s3_settings():
     return MediaSettings(
+        _env_file=None,
         database_url="postgresql+asyncpg://media:test@database.internal/media",
         app_env="production",
         media_storage_backend="s3",
@@ -67,13 +68,14 @@ def s3_settings():
 
 def test_production_storage_configuration_fails_closed():
     with pytest.raises(ValidationError, match="MEDIA_STORAGE_BACKEND=s3"):
-        MediaSettings(app_env="production", media_storage_backend="fake")
+        MediaSettings(_env_file=None, app_env="production", media_storage_backend="fake")
     with pytest.raises(ValidationError, match="AWS_REGION"):
-        MediaSettings(media_storage_backend="s3", media_s3_bucket="private")
+        MediaSettings(_env_file=None, media_storage_backend="s3", media_s3_bucket="private")
     with pytest.raises(ValidationError, match="MEDIA_S3_BUCKET"):
-        MediaSettings(media_storage_backend="s3", aws_region="ap-south-1")
+        MediaSettings(_env_file=None, media_storage_backend="s3", aws_region="ap-south-1")
     with pytest.raises(ValidationError, match="JWT_PUBLIC_KEY"):
         MediaSettings(
+            _env_file=None,
             app_env="production",
             media_storage_backend="s3",
             aws_region="ap-south-1",
@@ -96,7 +98,13 @@ def test_s3_backend_is_selected_without_static_credentials(monkeypatch):
     assert isinstance(service, DurableMediaService)
     assert isinstance(service.storage, S3PrivateStorage)
     assert service.policy.bucket == "globalchat-private"
-    assert calls == [(("s3",), {"region_name": "ap-south-1", "endpoint_url": None})]
+    assert len(calls) == 1
+    args, options = calls[0]
+    assert args == ("s3",)
+    assert options["region_name"] == "ap-south-1"
+    assert options["endpoint_url"] is None
+    assert options["config"].signature_version == "s3v4"
+    assert options["config"].retries["total_max_attempts"] == 3
 
 
 @pytest.mark.asyncio
@@ -181,3 +189,94 @@ def test_health_routes_are_unauthenticated_and_report_storage_readiness():
         assert client.get("/health/ready").json() == {"status": "ready", "storage": "available"}
         app.state.media_service.storage.fail = True
         assert client.get("/health/ready").status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_real_sdk_signs_private_ciphertext_urls_without_network():
+    from urllib.parse import parse_qs, urlsplit
+
+    import boto3
+    from botocore.config import Config
+
+    client = boto3.client(
+        "s3",
+        region_name="ap-south-1",
+        aws_access_key_id="test-only",
+        aws_secret_access_key="test-only",
+        config=Config(signature_version="s3v4"),
+    )
+    storage = S3PrivateStorage(region="ap-south-1", bucket="private", client=client)
+    url, headers, _ = await storage.presign_upload(
+        "private",
+        "personal/id/media/random/original",
+        "application/octet-stream",
+        datetime.now(UTC) + timedelta(seconds=300),
+    )
+    query = parse_qs(urlsplit(url).query)
+    assert query["X-Amz-Algorithm"] == ["AWS4-HMAC-SHA256"]
+    assert 1 <= int(query["X-Amz-Expires"][0]) <= 300
+    assert "content-type" in query["X-Amz-SignedHeaders"][0]
+    assert headers == {"Content-Type": "application/octet-stream"}
+    assert "acl" not in query
+
+
+@pytest.mark.asyncio
+async def test_multipart_lists_every_s3_page_and_sanitizes_errors(caplog):
+    from unittest.mock import Mock
+
+    client = Mock()
+    client.get_paginator.return_value.paginate.return_value = [
+        {"Parts": [{"PartNumber": 1, "ETag": "a", "Size": 10}]},
+        {"Parts": [{"PartNumber": 1001, "ETag": "b", "Size": 5}]},
+    ]
+    storage = S3PrivateStorage(region="ap-south-1", bucket="private", client=client)
+    parts = await storage.list_parts("private", "opaque-key", "upload-id")
+    assert [part["part_number"] for part in parts] == [1, 1001]
+    client.get_paginator.assert_called_once_with("list_parts")
+    client.get_paginator.return_value.paginate.assert_called_once_with(
+        Bucket="private", Key="opaque-key", UploadId="upload-id"
+    )
+    client.get_paginator.return_value.paginate.side_effect = ClientError(
+        {"Error": {"Code": "AccessDenied", "Message": "sensitive-provider-response"}}, "ListParts"
+    )
+    with pytest.raises(StorageError, match="storage request failed"):
+        await storage.list_parts("private", "opaque-key", "upload-id")
+    assert "sensitive-provider-response" not in caplog.text
+    assert "opaque-key" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("category", ["image", "video", "audio", "voice", "document"])
+async def test_encrypted_categories_use_opaque_s3_keys_without_file_metadata(category):
+    conversation = uuid4()
+    principal = Principal(uuid4(), uuid4(), uuid4(), uuid4(), frozenset({conversation}))
+    client = S3Client()
+    service = MediaService(S3PrivateStorage(region="ap-south-1", bucket="private", client=client))
+    await service.initiate(
+        principal,
+        UploadRequest(
+            conversation_id=conversation,
+            filename="encrypted.bin",
+            mime_type="application/octet-stream",
+            size_bytes=64,
+            media_type=category,
+        ),
+    )
+    operation, request = client.calls[0]
+    assert operation == "put_object"
+    assert request["Params"]["ContentType"] == "application/octet-stream"
+    assert request["Params"]["Key"].endswith("/original")
+    assert "encrypted.bin" not in request["Params"]["Key"]
+    assert set(request["Params"]) == {"Bucket", "Key", "ContentType"}
+
+
+def test_s3_endpoint_is_not_a_bucket_uri():
+    with pytest.raises(ValidationError, match="HTTP"):
+        MediaSettings(
+            _env_file=None,
+            media_storage_backend="s3",
+            aws_region="ap-south-1",
+            media_s3_bucket="private",
+            media_s3_endpoint_url="s3://private/prefix",
+        )
+    assert MediaSettings(_env_file=None, media_s3_endpoint_url="").media_s3_endpoint_url is None

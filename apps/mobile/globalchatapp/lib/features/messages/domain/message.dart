@@ -55,6 +55,7 @@ class ChatMessage {
     this.mediaPayload,
     this.senderUserId,
     this.senderDeviceId,
+    this.clientMessageId,
   });
 
   final String id, conversationId, senderMemberId;
@@ -74,6 +75,7 @@ class ChatMessage {
   final String? trustWarning;
   final String? replyToMessageId;
   final Map<String, dynamic>? mediaPayload;
+  final String? clientMessageId;
 
   ChatMessage copyWith({
     String? id,
@@ -105,5 +107,6 @@ class ChatMessage {
         mediaPayload: mediaPayload,
         senderUserId: senderUserId,
         senderDeviceId: senderDeviceId,
+        clientMessageId: clientMessageId,
       );
 }

@@ -14,6 +14,7 @@ class MessagingApi {
     required String conversationId,
     required E2eeEnvelopeDto envelope,
     String? replyToMessageId,
+    String? mediaId,
     String? clientMessageId,
   }) async {
     try {
@@ -23,7 +24,8 @@ class MessagingApi {
           'client_message_id': clientMessageId ?? const Uuid().v4(),
           'type': 'E2EE',
           'e2ee': envelope.toJson(),
-          if (replyToMessageId != null) 'reply_to_message_id': replyToMessageId,
+          'media_id': ?mediaId,
+          'reply_to_message_id': ?replyToMessageId,
         },
         options: _client.idempotentPost(
           idempotencyKey: clientMessageId ?? const Uuid().v4(),
@@ -45,8 +47,8 @@ class MessagingApi {
       final response = await _client.dio.get<List<dynamic>>(
         '/api/v1/conversations/$conversationId/messages',
         queryParameters: {
-          if (beforeSequence != null) 'before_sequence': beforeSequence,
-          if (afterSequence != null) 'after_sequence': afterSequence,
+          'before_sequence': ?beforeSequence,
+          'after_sequence': ?afterSequence,
           'limit': limit,
         },
       );

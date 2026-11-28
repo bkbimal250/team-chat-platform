@@ -10,6 +10,16 @@ class DevicesApi {
     await _client.dio.post<void>('/api/v1/devices/$deviceId/revoke');
   }
 
+  Future<void> authorizeQr({
+    required String challengeId,
+    required String secret,
+  }) async {
+    await _client.dio.post<void>(
+      '/api/v1/auth/qr/challenges/$challengeId/authorize',
+      data: {'secret': secret},
+    );
+  }
+
   Future<List<DeviceListEntryDto>> listDevices() async {
     final response = await _client.dio.get<List<dynamic>>('/api/v1/devices');
     final data = response.data ?? [];

@@ -23,7 +23,6 @@ class Settings(BaseSettings):
     redis_url: str = ""
     rate_limit_enabled: bool = False
     rate_limit_auth_per_minute: int = 20
-    rate_limit_api_per_minute: int = 300
     rate_limit_window_seconds: int = 60
     upstream_connect_timeout_seconds: float = 3.0
     upstream_read_timeout_seconds: float = 15.0

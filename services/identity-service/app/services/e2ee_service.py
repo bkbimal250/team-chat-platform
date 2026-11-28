@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import DomainError
@@ -51,9 +52,13 @@ class E2eeService:
             )
             db.add(row)
         else:
-            changed_identity = row.identity_key_public != identity_key
+            if row.identity_key_public != identity_key:
+                raise DomainError(
+                    "IDENTITY_KEY_MISMATCH",
+                    "This device already published a different identity key.",
+                    409,
+                )
             row.registration_id = payload.registration_id
-            row.identity_key_public = identity_key
             row.signed_prekey_id = signed["key_id"]
             row.signed_prekey_public = _decode_b64(signed["public_key"], 32, 64)
             row.signed_prekey_signature = _decode_b64(signed["signature"], 64, 128)
@@ -61,8 +66,6 @@ class E2eeService:
             row.kyber_prekey_public = _decode_b64(kyber["public_key"], 100, 2048)
             row.kyber_prekey_signature = _decode_b64(kyber["signature"], 64, 128)
             row.rotated_at = now
-            if changed_identity:
-                row.key_version += 1
         await self._store_prekeys(db, device.id, payload.one_time_pre_keys)
         await db.flush()
         return row
@@ -80,24 +83,48 @@ class E2eeService:
         return len(payload.one_time_pre_keys)
 
     async def _store_prekeys(self, db, device_id: UUID, items) -> None:
+        # Insert against the Core table so SQLAlchemy does not attach ORM
+        # instances that later autoflush as INSERT without ON CONFLICT
+        # (HTTP 500 UniqueViolation on login republish of the same prekey IDs).
+        table = DeviceOneTimePreKey.__table__
+        seen: dict[int, bytes] = {}
         for item in items:
+            public_key = _decode_b64(item.public_key, 32, 64)
+            previous = seen.get(item.pre_key_id)
+            if previous is not None:
+                if previous != public_key:
+                    raise DomainError(
+                        "PREKEY_ID_REUSE",
+                        "A prekey ID was already published with different key material.",
+                        409,
+                    )
+                continue
+            seen[item.pre_key_id] = public_key
+            inserted = await db.scalar(
+                insert(table)
+                .values(
+                    id=uuid4(),
+                    device_id=device_id,
+                    prekey_id=item.pre_key_id,
+                    public_key=public_key,
+                )
+                .on_conflict_do_nothing(constraint="device_prekey_id_unique")
+                .returning(table.c.id)
+            )
+            if inserted is not None:
+                continue
             existing = await db.scalar(
                 select(DeviceOneTimePreKey).where(
                     DeviceOneTimePreKey.device_id == device_id,
                     DeviceOneTimePreKey.prekey_id == item.pre_key_id,
-                    DeviceOneTimePreKey.consumed_at.is_(None),
                 )
             )
-            if existing:
-                continue
-            db.add(
-                DeviceOneTimePreKey(
-                    id=uuid4(),
-                    device_id=device_id,
-                    prekey_id=item.pre_key_id,
-                    public_key=_decode_b64(item.public_key, 32, 64),
+            if existing is None or existing.public_key != public_key:
+                raise DomainError(
+                    "PREKEY_ID_REUSE",
+                    "A prekey ID was already published with different key material.",
+                    409,
                 )
-            )
 
     async def list_identity_devices(
         self, db: AsyncSession, identity_id: UUID
@@ -119,6 +146,7 @@ class E2eeService:
                 "status": device.status,
                 "registration_id": bundle.registration_id if bundle else None,
                 "key_version": bundle.key_version if bundle else None,
+                "keys_published": bundle is not None,
                 "identity_key_fingerprint": _fingerprint(bundle.identity_key_public)
                 if bundle
                 else None,
@@ -126,6 +154,15 @@ class E2eeService:
             }
             result.append(entry)
         return result
+
+    async def encryptable_device_ids(
+        self, db: AsyncSession, identity_id: UUID
+    ) -> list[UUID]:
+        return [
+            row["device_id"]
+            for row in await self.list_identity_devices(db, identity_id)
+            if row["keys_published"]
+        ]
 
     async def fetch_prekey_bundle(
         self,

@@ -36,8 +36,15 @@ export async function inspectFile(file: File): Promise<void> {
 }
 export function privateUrl(value: string): string {
   const url = new URL(value);
+  const loopback = (host: string) => ["localhost", "127.0.0.1", "[::1]"].includes(host);
+  const localCapability = process.env.NODE_ENV === "development" &&
+    typeof window !== "undefined" && loopback(window.location.hostname) &&
+    url.protocol === "http:" && loopback(url.hostname) && url.port === "8005" &&
+    /^\/local-storage\/[A-Za-z0-9_-]+\.[a-f0-9]{64}$/.test(url.pathname) &&
+    !url.username && !url.password && !url.search && !url.hash;
+  if (localCapability) return url.href;
   if (url.protocol !== "https:")
-    throw new Error("Secure media access is unavailable.");
+    throw new Error("Media storage returned an insecure URL. Contact your administrator to check storage configuration.");
   return url.href;
 }
 export function putFile(
@@ -107,10 +114,12 @@ export async function uploadAttachment(
   token: string,
   signal: AbortSignal,
   progress: (percent: number) => void,
+  encryptedFile?: Blob,
 ): Promise<Attachment> {
   const media_type = validateAttachment([file]);
   await inspectFile(file);
   if (signal.aborted) throw new DOMException("Upload cancelled", "AbortError");
+  const uploadBytes = encryptedFile ?? file;
   const signed = await apiRequest<Signing>(
     "/api/v1/media/uploads",
     {
@@ -118,9 +127,9 @@ export async function uploadAttachment(
       signal,
       body: JSON.stringify({
         conversation_id: conversationId,
-        filename: file.name,
-        mime_type: file.type,
-        size_bytes: file.size,
+        filename: encryptedFile ? "encrypted.bin" : file.name,
+        mime_type: encryptedFile ? "application/octet-stream" : file.type,
+        size_bytes: uploadBytes.size,
         media_type,
       }),
     },
@@ -144,7 +153,7 @@ export async function uploadAttachment(
           token,
         );
         const offset = (part - 1) * signed.part_size;
-        const data = file.slice(offset, offset + signed.part_size);
+        const data = uploadBytes.slice(offset, offset + signed.part_size);
         const etag = await putFile(
           urls[0].presigned_url,
           data,
@@ -152,7 +161,7 @@ export async function uploadAttachment(
           signal,
           (fraction) =>
             progress(
-              Math.round(((offset + fraction * data.size) / file.size) * 100),
+              Math.round(((offset + fraction * data.size) / uploadBytes.size) * 100),
             ),
         );
         if (!etag)
@@ -170,7 +179,7 @@ export async function uploadAttachment(
       if (!signed.upload_url) throw new Error("Invalid upload authorization.");
       await putFile(
         signed.upload_url,
-        file,
+        uploadBytes,
         signed.required_headers || {},
         signal,
         (fraction) => progress(Math.round(fraction * 100)),
@@ -201,10 +210,11 @@ export async function uploadAttachment(
 export async function downloadMedia(
   mediaId: string,
   token: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const result = await apiRequest<{ download_url: string }>(
     `/api/v1/media/${mediaId}/download`,
-    {},
+    signal ? { signal } : {},
     token,
   );
   return privateUrl(result.download_url);

@@ -56,6 +56,26 @@ async def test_mime_and_size_policy_are_enforced():
 
 
 @pytest.mark.asyncio
+async def test_e2ee_conversation_rejects_plaintext_upload(monkeypatch):
+    principal, conversation = context()
+    service = MediaService(FakePrivateStorage())
+
+    async def encrypted_conversation(*_args):
+        return True
+
+    monkeypatch.setattr(service, "_authorized", encrypted_conversation)
+    with pytest.raises(HTTPException, match="encrypted attachment required"):
+        await service.initiate(principal, request(conversation))
+    assert not service.media
+
+    result = await service.initiate(
+        principal,
+        request(conversation, mime_type="application/octet-stream", filename="encrypted.bin"),
+    )
+    assert service.media[result["media_id"]].mime_type == "application/octet-stream"
+
+
+@pytest.mark.asyncio
 async def test_complete_verifies_object_is_idempotent_and_accounts_storage():
     principal, conversation = context()
     storage, service = FakePrivateStorage(), MediaService(FakePrivateStorage())

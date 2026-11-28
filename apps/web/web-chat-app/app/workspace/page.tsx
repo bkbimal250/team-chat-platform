@@ -1,5 +1,5 @@
-import { GlobalChatApp } from "@/components/globalchat-app";
+import { redirect } from "next/navigation";
 
 export default function Page() {
-  return <GlobalChatApp initialSection="overview" />;
+  redirect("/");
 }

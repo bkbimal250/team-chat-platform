@@ -12,28 +12,38 @@ depends_on = None
 
 
 def upgrade():
+    inspector = sa.inspect(op.get_bind())
     op.alter_column("sessions", "organization_id", nullable=True)
     op.alter_column("sessions", "member_id", nullable=True)
-    op.create_check_constraint(
-        "session_context_pair", "sessions", "(organization_id IS NULL) = (member_id IS NULL)"
-    )
-    op.create_table(
-        "personal_registrations",
-        sa.Column(
-            "identity_id",
-            postgresql.UUID(as_uuid=True),
-            sa.ForeignKey("identities.id"),
-            primary_key=True,
-        ),
-        sa.Column("display_name", sa.String(200), nullable=False),
-        sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column(
-            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
-        ),
-        sa.Column(
-            "updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
-        ),
-    )
+    checks = {constraint["name"] for constraint in inspector.get_check_constraints("sessions")}
+    if "session_context_pair" not in checks:
+        op.create_check_constraint(
+            "session_context_pair", "sessions", "(organization_id IS NULL) = (member_id IS NULL)"
+        )
+    if not inspector.has_table("personal_registrations"):
+        op.create_table(
+            "personal_registrations",
+            sa.Column(
+                "identity_id",
+                postgresql.UUID(as_uuid=True),
+                sa.ForeignKey("identities.id"),
+                primary_key=True,
+            ),
+            sa.Column("display_name", sa.String(200), nullable=False),
+            sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
+            sa.Column(
+                "created_at",
+                sa.DateTime(timezone=True),
+                server_default=sa.func.now(),
+                nullable=False,
+            ),
+            sa.Column(
+                "updated_at",
+                sa.DateTime(timezone=True),
+                server_default=sa.func.now(),
+                nullable=False,
+            ),
+        )
 
 
 def downgrade():

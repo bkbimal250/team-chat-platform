@@ -43,7 +43,9 @@ export function useContacts() {
         setError(
           e instanceof ApiError && e.status === 429
             ? "Too many contact checks. Please wait before retrying."
-            : "Contacts could not be loaded. Please retry.",
+            : e instanceof ApiError && (e.status === 503 || e.status === 502)
+              ? e.message
+              : "Contacts could not be loaded. Please retry.",
         );
         if (e instanceof ApiError && e.status === 429)
           setCooldown(e.retryAfter ?? 60);
@@ -100,7 +102,9 @@ export function useContacts() {
         fields.phone.trim()
           ? formatPhoneDisplay(fields.phone, fields.country)
           : null;
-      const phone = registrationPhone(fields.phone, fields.country);
+      const phone = fields.phone.trim() || !editing
+        ? registrationPhone(fields.phone, fields.country)
+        : "";
       const payload = {
         phone,
         country: fields.country,
@@ -239,6 +243,8 @@ function matchesContactQuery(item: Contact, filter: string) {
   const name = contactTitle(item).toLowerCase();
   if (name.includes(q)) return true;
   if (item.phone_display?.toLowerCase().includes(q)) return true;
+  if (item.local_label?.toLowerCase().includes(q)) return true;
+  if (item.matched_user?.display_name?.toLowerCase().includes(q)) return true;
   const digits = q.replace(/\D/g, "");
   if (digits.length >= 2) {
     const hay = [

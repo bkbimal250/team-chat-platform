@@ -4,6 +4,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -44,11 +45,15 @@ class ConversationProjection(Base):
     organization_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
     type: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(20), default="ACTIVE")
+    e2ee_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    disappear_after_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class OrganizationMemberProjection(Base):
     __tablename__ = "organization_member_projections"
-    __table_args__ = (UniqueConstraint("organization_id", "member_id", name="org_member_projection_unique"),)
+    __table_args__ = (
+        UniqueConstraint("organization_id", "member_id", name="org_member_projection_unique"),
+    )
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uid)
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     member_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
@@ -137,6 +142,7 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MediaProjection(Base):
@@ -195,4 +201,15 @@ class OutboxEvent(Base):
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str] = mapped_column(String(500), default="")
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MessageHidden(Base):
+    """Personal deletion; never changes shared ciphertext or media ownership."""
+
+    __tablename__ = "message_hidden"
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

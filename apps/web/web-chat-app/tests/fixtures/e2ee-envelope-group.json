@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "mode": "group",
+  "distribution_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "message_type": 6,
+  "ciphertext": "Z3JvdXAtY2lwaGVydGV4dA==",
+  "device_payloads": [
+    {
+      "device_id": "22222222-2222-4222-8222-222222222222",
+      "message_type": 3,
+      "ciphertext": "c2tkbS1kaXJlY3QtcGF5bG9hZA==",
+      "registration_id": 42
+    }
+  ]
+}

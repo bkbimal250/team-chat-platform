@@ -4,14 +4,22 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+.hypothesis/
 *.egg-info/
 staticfiles/*
 !staticfiles/.gitkeep
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
 services/identity-service/.local-keys/
+pip-wheel-metadata/
 
 # Environment files and secrets
+.env
 .env.*
 !.env.example
 *.pem
@@ -19,29 +27,44 @@ services/identity-service/.local-keys/
 *.crt
 *.pfx
 *.p12
+*.jks
+*.keystore
 *.secret
 *.secrets
+credentials*.json
+service-account*.json
 **/.local-keys/
 
 # Python caches and local environments
-.mypy_cache/
 venv/
 
 # JavaScript and build output
+**/node_modules/
 node_modules/
+**/.next/
 .next/
+**/.turbo/
+.turbo/
+**/coverage/
+coverage/
 dist/
 build/
 
 # Logs and editor/OS files
 *.log
+*.tmp
+*.swp
+*.swo
 .idea/
 .vscode/
 .DS_Store
 Thumbs.db
+desktop.ini
 postgres_data/
 redis_data/
 rabbitmq_data/
+caddy_data/
+caddy_config/
 
 # Terraform generated and private files
 **/.terraform/*

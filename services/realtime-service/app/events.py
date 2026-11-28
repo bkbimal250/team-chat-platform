@@ -2,6 +2,7 @@ import asyncio
 import json
 from uuid import UUID, uuid4
 
+from app.e2ee_envelope import scope_event_payload_for_device
 from app.registry import Registry
 
 MESSAGE_EVENTS = {
@@ -113,7 +114,13 @@ class EventConsumer:
         for connection in await self.registry.recipients(organization_id, conversation_id):
             if not await self._delivery_allowed(connection):
                 continue
-            delivery = {"version": 1, "type": event["event_type"], "payload": payload}
+            delivery = {
+                "version": 1,
+                "type": event["event_type"],
+                "payload": scope_event_payload_for_device(
+                    payload, connection.principal.device_id
+                ),
+            }
             target_instance = getattr(connection, "instance_id", self.instance_id)
             if target_instance == self.instance_id and hasattr(connection, "queue"):
                 await self.registry.enqueue(connection, delivery)

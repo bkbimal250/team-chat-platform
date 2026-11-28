@@ -55,6 +55,78 @@ async def test_typing_disconnect_clears_ephemeral_state():
 
 
 @pytest.mark.asyncio
+async def test_typing_remains_active_until_last_session_stops():
+    registry = Registry()
+    org, member, cid = uuid4(), uuid4(), uuid4()
+    first = await registry.register(Principal(uuid4(), uuid4(), uuid4(), org, member))
+    second = await registry.register(Principal(uuid4(), uuid4(), uuid4(), org, member))
+    peer = await registry.register(Principal(uuid4(), uuid4(), uuid4(), org, uuid4()))
+    for connection in (first, second, peer):
+        await registry.subscribe(connection, cid)
+    broadcaster = TypingBroadcaster(registry, AsyncMock(), ttl=1)
+    await broadcaster.update(first, cid, True)
+    assert (await peer.queue.get())["payload"]["active"] is True
+    await broadcaster.update(second, cid, True)
+    assert (await peer.queue.get())["payload"]["active"] is True
+    await broadcaster.remove(first)
+    await registry.remove(first.id)
+    assert registry.typing and peer.queue.empty()
+    await broadcaster.stop(second, cid)
+    assert (await peer.queue.get())["payload"]["active"] is False
+    assert not registry.typing
+    await broadcaster.close()
+
+
+@pytest.mark.asyncio
+async def test_typing_across_instances_does_not_stop_while_other_device_is_active():
+    from types import SimpleNamespace
+
+    class Claims:
+        def __init__(self):
+            self.rows = {}
+
+        async def zadd(self, key, values):
+            self.rows.setdefault(key, {}).update(values)
+
+        async def zrem(self, key, member):
+            self.rows.get(key, {}).pop(member, None)
+
+        async def zremrangebyscore(self, key, _minimum, maximum):
+            self.rows[key] = {
+                member: expiry
+                for member, expiry in self.rows.get(key, {}).items()
+                if expiry > maximum
+            }
+
+        async def zcard(self, key):
+            return len(self.rows.get(key, {}))
+
+        async def expire(self, *_args):
+            return True
+
+    redis = Claims()
+    org, member, cid = uuid4(), uuid4(), uuid4()
+    broadcasters = []
+    connections = []
+    for _ in range(2):
+        registry = Registry(metadata_registry=SimpleNamespace(redis=redis, register=AsyncMock()))
+        connection = await registry.register(Principal(uuid4(), uuid4(), uuid4(), org, member))
+        broadcaster = TypingBroadcaster(registry, AsyncMock())
+        broadcaster.broadcast = AsyncMock()
+        broadcasters.append(broadcaster)
+        connections.append(connection)
+    first, second = broadcasters
+    await first.update(connections[0], cid, True)
+    await second.update(connections[1], cid, True)
+    await first.stop(connections[0], cid)
+    assert not any(call.args[2] is False for call in first.broadcast.await_args_list)
+    await second.stop(connections[1], cid)
+    assert second.broadcast.await_args_list[-1].args[2] is False
+    await first.close()
+    await second.close()
+
+
+@pytest.mark.asyncio
 async def test_typing_remote_fanout_uses_existing_instance_channel():
     import json
     from types import SimpleNamespace

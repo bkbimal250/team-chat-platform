@@ -7,12 +7,12 @@ import 'package:uuid/uuid.dart';
 import '../../../security/e2ee/services/device_identity_service.dart';
 import '../../../services/api/messaging/messaging_models.dart';
 import '../../../services/api/providers/api_providers.dart';
-import '../../../services/auth/session_storage.dart';
 import '../../../services/devices/signal_device_id.dart';
 import '../../../services/realtime/realtime_client.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../messages/domain/message.dart';
 import 'encrypted_messaging_service.dart';
+import 'message_merge.dart';
 
 class ChatState {
   const ChatState({
@@ -39,15 +39,18 @@ class ChatState {
   final bool actionInProgress;
   final bool connected;
 
-  int get maxSequence => messages.fold<int>(
-        0,
-        (a, m) => m.sequence > a ? m.sequence : a,
-      );
+  int get maxSequence =>
+      messages.fold<int>(0, (a, m) => m.sequence > a ? m.sequence : a);
 }
 
 class ChatController extends Notifier<ChatState> {
   RealtimeEventHandler? _realtimeHandler;
   Timer? _typingTimer;
+  final Map<String, Timer> _remoteTypingTimers = {};
+  DateTime? _typingLastSent;
+  bool _typingActive = false;
+  bool _olderInFlight = false;
+  int _boot = 0;
 
   @override
   ChatState build() {
@@ -56,14 +59,14 @@ class ChatController extends Notifier<ChatState> {
   }
 
   EncryptedMessagingService get _messaging => EncryptedMessagingService(
-        messaging: ref.read(messagingApiProvider),
-        conversations: ref.read(conversationsApiProvider),
-        e2eeApi: ref.read(e2eeApiProvider),
-        sessionStorage: ref.read(sessionStorageProvider),
-        deviceIdentity: DeviceIdentityService(),
-        signalIds: SignalDeviceIdRegistry(),
-        mediaApi: ref.read(mediaApiProvider),
-      );
+    messaging: ref.read(messagingApiProvider),
+    conversations: ref.read(conversationsApiProvider),
+    e2eeApi: ref.read(e2eeApiProvider),
+    sessionStorage: ref.read(sessionStorageProvider),
+    deviceIdentity: DeviceIdentityService(),
+    signalIds: SignalDeviceIdRegistry(),
+    mediaApi: ref.read(mediaApiProvider),
+  );
 
   void mount(String conversationId) {
     if (state.conversationId == conversationId &&
@@ -72,8 +75,9 @@ class ChatController extends Notifier<ChatState> {
       return;
     }
     _detachRealtime();
+    final boot = ++_boot;
     state = ChatState(loading: true, conversationId: conversationId);
-    _bootstrap(conversationId);
+    _bootstrap(conversationId, boot);
   }
 
   void _attachRealtime(String conversationId) {
@@ -85,6 +89,15 @@ class ChatController extends Notifier<ChatState> {
 
   void _detachRealtime() {
     final id = state.conversationId;
+    if (id != null && _typingActive) {
+      ref.read(realtimeClientProvider).typing(id, false);
+    }
+    _typingActive = false;
+    _typingLastSent = null;
+    for (final timer in _remoteTypingTimers.values) {
+      timer.cancel();
+    }
+    _remoteTypingTimers.clear();
     final handler = _realtimeHandler;
     if (handler != null) {
       ref.read(realtimeClientProvider).removeListener(handler);
@@ -97,19 +110,27 @@ class ChatController extends Notifier<ChatState> {
     _typingTimer = null;
   }
 
-  Future<void> _bootstrap(String conversationId) async {
+  Future<void> _bootstrap(String conversationId, int boot) async {
     final auth = ref.read(authControllerProvider);
     final user = auth.user;
     if (user == null) return;
     try {
-      final conversation =
-          await ref.read(conversationsApiProvider).getConversation(conversationId);
-      final history = await ref.read(messagingApiProvider).history(
-            conversationId: conversationId,
-          );
-      final messages = await _mapHistory(history, user.identityId, user.memberId);
+      final conversation = await ref
+          .read(conversationsApiProvider)
+          .getConversation(conversationId);
+      final history = await ref
+          .read(messagingApiProvider)
+          .history(conversationId: conversationId);
+      if (boot != _boot) return;
+      final messages = await _mapHistory(
+        history,
+        user.identityId,
+        user.memberId,
+      );
+      if (boot != _boot) return;
       final realtime = ref.read(realtimeClientProvider);
       await realtime.connect();
+      if (boot != _boot) return;
       _attachRealtime(conversationId);
       state = ChatState(
         loading: false,
@@ -121,6 +142,7 @@ class ChatController extends Notifier<ChatState> {
       );
       await _markRead(conversationId, state.maxSequence);
     } catch (_) {
+      if (boot != _boot) return;
       state = ChatState(
         loading: false,
         conversationId: conversationId,
@@ -152,23 +174,62 @@ class ChatController extends Notifier<ChatState> {
     return messages;
   }
 
+  Future<int> loadOlder() async {
+    final id = state.conversationId;
+    final user = ref.read(authControllerProvider).user;
+    if (id == null ||
+        user == null ||
+        _olderInFlight ||
+        state.messages.isEmpty) {
+      return 0;
+    }
+    _olderInFlight = true;
+    try {
+      var oldest = state.messages.first.sequence;
+      for (final message in state.messages) {
+        if (message.sequence < oldest) oldest = message.sequence;
+      }
+      final history = await ref
+          .read(messagingApiProvider)
+          .history(conversationId: id, beforeSequence: oldest);
+      final mapped = await _mapHistory(history, user.identityId, user.memberId);
+      state = ChatState(
+        loading: false,
+        conversationId: id,
+        title: state.title,
+        isGroup: state.isGroup,
+        messages: mergeChatMessages(state.messages, mapped),
+        typingMemberIds: state.typingMemberIds,
+        connected: state.connected,
+      );
+      return history.length;
+    } catch (_) {
+      return 0;
+    } finally {
+      _olderInFlight = false;
+    }
+  }
+
   Future<void> refresh() async {
     final id = state.conversationId;
     if (id == null) return;
     try {
       final user = ref.read(authControllerProvider).user;
       if (user == null) return;
-      final history = await ref.read(messagingApiProvider).history(
-            conversationId: id,
-          );
-      final messages =
-          await _mapHistory(history, user.identityId, user.memberId);
+      final history = await ref
+          .read(messagingApiProvider)
+          .history(conversationId: id);
+      final messages = await _mapHistory(
+        history,
+        user.identityId,
+        user.memberId,
+      );
       state = ChatState(
         loading: false,
         conversationId: id,
         title: state.title,
         isGroup: state.isGroup,
-        messages: messages,
+        messages: mergeChatMessages(state.messages, messages),
         typingMemberIds: state.typingMemberIds,
         connected: state.connected,
       );
@@ -193,7 +254,7 @@ class ChatController extends Notifier<ChatState> {
     final conversationId = map?['conversation_id'] as String?;
 
     if (type == 'connection.resync_required.v1' || type == 'resync_required') {
-      await refresh();
+      await _gapFill();
       return;
     }
 
@@ -206,8 +267,29 @@ class ChatController extends Notifier<ChatState> {
       final active = map['active'] as bool? ?? false;
       if (memberId == null) return;
       final typing = {...state.typingMemberIds};
+      _remoteTypingTimers.remove(memberId)?.cancel();
       if (active) {
         typing.add(memberId);
+        final expiresAt = DateTime.tryParse(map['expires_at'] as String? ?? '');
+        final remaining =
+            expiresAt?.difference(DateTime.now()) ?? const Duration(seconds: 5);
+        if (remaining <= Duration.zero) {
+          typing.remove(memberId);
+        } else {
+          _remoteTypingTimers[memberId] = Timer(remaining, () {
+            _remoteTypingTimers.remove(memberId);
+            if (state.conversationId != conversationId) return;
+            state = ChatState(
+              loading: state.loading,
+              conversationId: state.conversationId,
+              title: state.title,
+              isGroup: state.isGroup,
+              messages: state.messages,
+              typingMemberIds: {...state.typingMemberIds}..remove(memberId),
+              connected: state.connected,
+            );
+          });
+        }
       } else {
         typing.remove(memberId);
       }
@@ -251,14 +333,99 @@ class ChatController extends Notifier<ChatState> {
       return;
     }
 
-    if (type != null && type.startsWith('message.')) {
-      await refresh();
-      final seq = (map?['sequence'] as num?)?.toInt();
-      if (seq != null && type == 'message.created.v1') {
-        await _markDelivered(conversationId!, seq);
-        await _markRead(conversationId, seq);
+    if (type == 'message.deleted.v1' && map != null) {
+      final deletedId = map['message_id'] as String? ?? map['id'] as String?;
+      if (deletedId != null) {
+        state = ChatState(
+          loading: state.loading,
+          conversationId: state.conversationId,
+          title: state.title,
+          isGroup: state.isGroup,
+          messages: [
+            for (final m in state.messages)
+              if (m.id == deletedId)
+                m.copyWith(type: MessageType.deleted)
+              else
+                m,
+          ],
+          typingMemberIds: state.typingMemberIds,
+          connected: state.connected,
+        );
       }
+      return;
     }
+
+    if (type == 'message.created.v1' || type == 'message.edited.v1') {
+      if (map != null) await _ingestRealtimeMessage(map);
+      if (type == 'message.created.v1') {
+        final seq = (map?['sequence'] as num?)?.toInt();
+        if (seq != null && conversationId != null) {
+          await _markDelivered(conversationId, seq);
+          await _markRead(conversationId, seq);
+        }
+      }
+      return;
+    }
+
+    if (type != null &&
+        (type == 'message.reaction_added.v1' ||
+            type == 'message.reaction_removed.v1')) {
+      await refresh();
+    }
+  }
+
+  Future<void> _ingestRealtimeMessage(Map<String, dynamic> map) async {
+    final user = ref.read(authControllerProvider).user;
+    if (user == null) return;
+    try {
+      final dto = MessageDto.fromJson({
+        ...map,
+        'id': map['message_id'] ?? map['id'],
+      });
+      final decrypted = await _messaging.decryptMessage(
+        dto: dto,
+        identityId: user.identityId,
+      );
+      final incoming = _messaging.toChatMessage(
+        dto: dto,
+        identityId: user.identityId,
+        memberId: user.memberId,
+        decrypted: decrypted,
+      );
+      state = ChatState(
+        loading: state.loading,
+        conversationId: state.conversationId,
+        title: state.title,
+        isGroup: state.isGroup,
+        messages: mergeChatMessages(state.messages, [incoming]),
+        typingMemberIds: state.typingMemberIds,
+        connected: state.connected,
+      );
+    } catch (_) {
+      await _gapFill();
+    }
+  }
+
+  Future<void> _gapFill() async {
+    final id = state.conversationId;
+    final user = ref.read(authControllerProvider).user;
+    if (id == null || user == null) return;
+    try {
+      final after = state.maxSequence;
+      final history = await ref
+          .read(messagingApiProvider)
+          .history(conversationId: id, afterSequence: after > 0 ? after : null);
+      final mapped = await _mapHistory(history, user.identityId, user.memberId);
+      state = ChatState(
+        loading: false,
+        conversationId: id,
+        title: state.title,
+        isGroup: state.isGroup,
+        messages: mergeChatMessages(state.messages, mapped),
+        typingMemberIds: state.typingMemberIds,
+        connected: true,
+      );
+    } catch (_) {}
   }
 
   void _applyReadReceipts(int sequence) {
@@ -304,24 +471,40 @@ class ChatController extends Notifier<ChatState> {
     final id = state.conversationId;
     if (id == null) return;
     _typingTimer?.cancel();
-    if (text.isEmpty) {
-      ref.read(realtimeClientProvider).typing(id, false);
+    if (text.trim().isEmpty) {
+      if (_typingActive) ref.read(realtimeClientProvider).typing(id, false);
+      _typingActive = false;
+      _typingLastSent = null;
       return;
     }
-    ref.read(realtimeClientProvider).typing(id, true);
-    _typingTimer = Timer(const Duration(seconds: 4), () {
+    final now = DateTime.now();
+    if (!_typingActive ||
+        _typingLastSent == null ||
+        now.difference(_typingLastSent!) >= const Duration(seconds: 3)) {
+      ref.read(realtimeClientProvider).typing(id, true);
+      _typingLastSent = now;
+      _typingActive = true;
+    }
+    _typingTimer = Timer(const Duration(milliseconds: 3500), () {
       ref.read(realtimeClientProvider).typing(id, false);
+      _typingActive = false;
+      _typingLastSent = null;
     });
   }
 
-  Future<void> send(String text, {String? replyToId, String? replyPreview}) async {
+  Future<void> send(
+    String text, {
+    String? replyToId,
+    String? replyPreview,
+    String? clientMessageId,
+  }) async {
     final conversationId = state.conversationId;
     if (conversationId == null) return;
     final trimmed = text.trim();
     if (trimmed.isEmpty || state.sending) return;
     final auth = ref.read(authControllerProvider).user;
     if (auth == null) return;
-    final clientId = const Uuid().v4();
+    final clientId = clientMessageId ?? const Uuid().v4();
     await _sendOptimistic(
       clientId: clientId,
       conversationId: conversationId,
@@ -340,11 +523,17 @@ class ChatController extends Notifier<ChatState> {
       memberId: auth.memberId,
     );
     ref.read(realtimeClientProvider).typing(conversationId, false);
+    _typingTimer?.cancel();
+    _typingActive = false;
+    _typingLastSent = null;
   }
 
   Future<void> retrySend(ChatMessage failed) async {
     if (failed.status != MessageStatus.failed || failed.text == null) return;
-    await send(failed.text!);
+    await send(
+      failed.text!,
+      clientMessageId: failed.clientMessageId ?? failed.id,
+    );
   }
 
   Future<void> sendAttachment({
@@ -505,15 +694,13 @@ class ChatController extends Notifier<ChatState> {
         .toList();
     try {
       if (existing.isNotEmpty) {
-        await ref.read(messagingApiProvider).removeReaction(
-              messageId: message.id,
-              reaction: emoji,
-            );
+        await ref
+            .read(messagingApiProvider)
+            .removeReaction(messageId: message.id, reaction: emoji);
       } else {
-        await ref.read(messagingApiProvider).addReaction(
-              messageId: message.id,
-              reaction: emoji,
-            );
+        await ref
+            .read(messagingApiProvider)
+            .addReaction(messageId: message.id, reaction: emoji);
       }
       await refresh();
     } catch (_) {
@@ -596,21 +783,22 @@ class ChatController extends Notifier<ChatState> {
     _messaging.publishGroupSenderKeyDistribution(
       conversationId: conversationId,
       envelope: envelope,
-      send: ({
-        required String conversationId,
-        required String distributionId,
-        required int messageType,
-        required String ciphertextB64,
-        String? targetDeviceId,
-      }) {
-        realtime.sendSenderKeyDistribution(
-          conversationId: conversationId,
-          distributionId: distributionId,
-          messageType: messageType,
-          ciphertextB64: ciphertextB64,
-          targetDeviceId: targetDeviceId,
-        );
-      },
+      send:
+          ({
+            required String conversationId,
+            required String distributionId,
+            required int messageType,
+            required String ciphertextB64,
+            String? targetDeviceId,
+          }) {
+            realtime.sendSenderKeyDistribution(
+              conversationId: conversationId,
+              distributionId: distributionId,
+              messageType: messageType,
+              ciphertextB64: ciphertextB64,
+              targetDeviceId: targetDeviceId,
+            );
+          },
     );
   }
 
@@ -632,13 +820,19 @@ class ChatController extends Notifier<ChatState> {
       isMine: true,
       text: text,
       status: MessageStatus.sending,
+      clientMessageId: clientId,
     );
     state = ChatState(
       loading: false,
       conversationId: conversationId,
       title: state.title,
       isGroup: state.isGroup,
-      messages: [...state.messages, optimistic],
+      messages: [
+        for (final message in state.messages)
+          if (message.id != clientId && message.clientMessageId != clientId)
+            message,
+        optimistic,
+      ],
       sending: true,
       typingMemberIds: state.typingMemberIds,
       connected: state.connected,
@@ -689,10 +883,13 @@ class ChatController extends Notifier<ChatState> {
       conversationId: state.conversationId,
       title: state.title,
       isGroup: state.isGroup,
-      messages: [
-        for (final m in state.messages)
-          if (m.id == clientId) confirmed else m,
-      ],
+      messages: mergeChatMessages(
+        [
+          for (final m in state.messages)
+            if (m.id != clientId) m,
+        ],
+        [confirmed],
+      ),
       sending: false,
       typingMemberIds: state.typingMemberIds,
       connected: state.connected,
@@ -707,20 +904,18 @@ class ChatController extends Notifier<ChatState> {
   Future<void> _markRead(String conversationId, int sequence) async {
     if (sequence <= 0) return;
     try {
-      await ref.read(messagingApiProvider).markRead(
-            conversationId: conversationId,
-            sequence: sequence,
-          );
+      await ref
+          .read(messagingApiProvider)
+          .markRead(conversationId: conversationId, sequence: sequence);
     } catch (_) {}
   }
 
   Future<void> _markDelivered(String conversationId, int sequence) async {
     if (sequence <= 0) return;
     try {
-      await ref.read(messagingApiProvider).markDelivered(
-            conversationId: conversationId,
-            sequence: sequence,
-          );
+      await ref
+          .read(messagingApiProvider)
+          .markDelivered(conversationId: conversationId, sequence: sequence);
     } catch (_) {}
   }
 }

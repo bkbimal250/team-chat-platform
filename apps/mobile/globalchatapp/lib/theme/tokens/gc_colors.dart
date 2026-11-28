@@ -23,4 +23,37 @@ abstract final class GcColors {
 
   static const personalAccent = Color(0xFF635BFF);
   static const workspaceAccent = Color(0xFF0EA5E9);
+
+  /// MiChat Web messaging accent (WhatsApp-inspired green).
+  static const chatAccent = Color(0xFF00A884);
+  static const chatAccentDark = Color(0xFF06CF9C);
+
+  static const chatListHeaderLight = Color(0xFFF0F2F5);
+  static const chatListHeaderDark = Color(0xFF202C33);
+
+  static const chatBubbleOutLight = Color(0xFFD9FDD3);
+  static const chatBubbleOutDark = Color(0xFF005C4B);
+  static const chatBubbleInLight = Color(0xFFFFFFFF);
+  static const chatBubbleInDark = Color(0xFF202C33);
+
+  static const chatWallpaperLight = Color(0xFFECE5DD);
+  static const chatWallpaperDark = Color(0xFF0B141A);
+
+  static const chatComposerLight = Color(0xFFF0F2F5);
+  static const chatComposerDark = Color(0xFF202C33);
+
+  static Color chatBubbleOut(Brightness b) =>
+      b == Brightness.light ? chatBubbleOutLight : chatBubbleOutDark;
+
+  static Color chatBubbleIn(Brightness b) =>
+      b == Brightness.light ? chatBubbleInLight : chatBubbleInDark;
+
+  static Color chatWallpaper(Brightness b) =>
+      b == Brightness.light ? chatWallpaperLight : chatWallpaperDark;
+
+  static Color chatComposer(Brightness b) =>
+      b == Brightness.light ? chatComposerLight : chatComposerDark;
+
+  static Color chatListHeader(Brightness b) =>
+      b == Brightness.light ? chatListHeaderLight : chatListHeaderDark;
 }

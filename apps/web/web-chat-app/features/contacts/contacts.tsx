@@ -1,15 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import type { Contact } from "./api";
 import { contactsApi } from "./api";
 import { contactMessageError } from "./contact-message-error";
 import { ContactsDetailPanel, ContactsListPanel, useContactsSelection } from "./contacts-panels";
 
-/** Standalone layout for tests and /contacts deep links */
+/** Standalone contacts layout; chat opening is handed to the authenticated shell. */
 export function Contacts() {
-  const router = useRouter();
   const ctx = useContactsSelection();
   const [openingId, setOpeningId] = useState<string | null>(null);
 
@@ -20,7 +18,11 @@ export function Contacts() {
     ctx.store.setError("");
     try {
       const conversation = await contactsApi.message(contact.id);
-      router.push("/?conversation=" + encodeURIComponent(conversation.id));
+      window.dispatchEvent(
+        new CustomEvent("globalchat:open-conversation", {
+          detail: conversation,
+        }),
+      );
     } catch (issue) {
       ctx.store.setError(contactMessageError(issue));
     } finally {

@@ -75,7 +75,7 @@ class MediaService:
 
     async def _authorized(self, principal, conversation_id):
         await self._ensure_workspace_member(principal)
-        await authorize_conversation(principal, conversation_id)
+        return await authorize_conversation(principal, conversation_id)
 
     async def _authorize_media_read(self, principal: Principal, media: MediaRecord) -> None:
         if media.organization_id != principal.organization_id:
@@ -149,7 +149,9 @@ class MediaService:
         )
 
     async def initiate(self, principal: Principal, request, correlation_id=""):
-        await self._authorized(principal, request.conversation_id)
+        encrypted_required = await self._authorized(principal, request.conversation_id)
+        if encrypted_required and request.mime_type != "application/octet-stream":
+            raise HTTPException(422, "encrypted attachment required")
         self._validate(request.media_type, request.mime_type, request.size_bytes)
         if request.size_bytes >= self.policy.multipart_threshold_bytes:
             return await self.initiate_multipart(principal, request, correlation_id)
@@ -197,7 +199,9 @@ class MediaService:
         }
 
     async def initiate_multipart(self, principal: Principal, request, correlation_id=""):
-        await self._authorized(principal, request.conversation_id)
+        encrypted_required = await self._authorized(principal, request.conversation_id)
+        if encrypted_required and request.mime_type != "application/octet-stream":
+            raise HTTPException(422, "encrypted attachment required")
         self._validate(request.media_type, request.mime_type, request.size_bytes)
         media_id = uuid4()
         key = (
@@ -508,9 +512,7 @@ class MediaService:
             return
         media.status, media.deleted_at = "DELETED", timestamp()
         usage_key = (
-            media.organization_id
-            if media.organization_id
-            else ("personal", media.uploader_user_id)
+            media.organization_id if media.organization_id else ("personal", media.uploader_user_id)
         )
         usage = self.usage.setdefault(
             usage_key, {"stored_bytes": 0, "media_count": 0, "reserved_bytes": 0}

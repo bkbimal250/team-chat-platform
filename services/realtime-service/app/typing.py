@@ -10,6 +10,34 @@ class TypingBroadcaster:
     def __init__(self, registry, authorize, ttl=5):
         self.registry, self.authorize, self.ttl = registry, authorize, ttl
         self.tasks = {}
+        self.active = set()
+
+    def _claim_key(self, connection, conversation_id):
+        org = connection.principal.organization_id or "personal"
+        return f"realtime:typing:{org}:{conversation_id}:{connection.principal.member_id}"
+
+    def _local_other_active(self, connection, conversation_id):
+        return any(
+            cid == conversation_id
+            and connection_id != connection.id
+            and (other := self.registry.connections.get(connection_id)) is not None
+            and other.principal.organization_id == connection.principal.organization_id
+            and other.principal.member_id == connection.principal.member_id
+            for connection_id, cid in self.active
+        )
+
+    async def _other_active(self, connection, conversation_id):
+        local = self._local_other_active(connection, conversation_id)
+        metadata = self.registry.metadata_registry
+        if not metadata:
+            return local
+        try:
+            key = self._claim_key(connection, conversation_id)
+            await metadata.redis.zremrangebyscore(key, "-inf", datetime.now(UTC).timestamp())
+            return bool(await metadata.redis.zcard(key))
+        except Exception:
+            # A stale typing indicator is safer than clearing another instance's activity.
+            return True
 
     async def broadcast(self, connection, conversation_id, active):
         org, member = connection.principal.organization_id, connection.principal.member_id
@@ -59,31 +87,68 @@ class TypingBroadcaster:
         previous = self.tasks.pop(key, None)
         if previous:
             previous.cancel()
-        await self.registry.set_typing(connection, conversation_id, active)
-        await self.broadcast(connection, conversation_id, active)
         if active:
+            self.active.add(key)
+            metadata = self.registry.metadata_registry
+            if metadata:
+                try:
+                    claim = self._claim_key(connection, conversation_id)
+                    await metadata.redis.zadd(
+                        claim,
+                        {connection.id: datetime.now(UTC).timestamp() + self.ttl},
+                    )
+                    await metadata.redis.expire(claim, max(1, int(self.ttl) + 1))
+                except Exception:
+                    pass  # Clients still expire this transient state from expires_at.
+            await self.registry.set_typing(connection, conversation_id, True)
+            await self.broadcast(connection, conversation_id, True)
 
             async def expire():
                 try:
                     await asyncio.sleep(self.ttl)
-                    await self.registry.set_typing(connection, conversation_id, False)
-                    await self.broadcast(connection, conversation_id, False)
+                    await self._stop(connection, conversation_id)
                 finally:
                     if self.tasks.get(key) is asyncio.current_task():
                         self.tasks.pop(key, None)
 
             self.tasks[key] = asyncio.create_task(expire())
+        else:
+            await self._stop(connection, conversation_id)
+
+    async def _stop(self, connection, conversation_id):
+        key = (connection.id, conversation_id)
+        if key not in self.active:
+            return
+        self.active.discard(key)
+        metadata = self.registry.metadata_registry
+        if metadata:
+            try:
+                await metadata.redis.zrem(
+                    self._claim_key(connection, conversation_id), connection.id
+                )
+            except Exception:
+                pass
+        if not self._local_other_active(connection, conversation_id):
+            await self.registry.set_typing(connection, conversation_id, False)
+        if not await self._other_active(connection, conversation_id):
+            await self.broadcast(connection, conversation_id, False)
+
+    async def stop(self, connection, conversation_id):
+        key = (connection.id, conversation_id)
+        task = self.tasks.pop(key, None)
+        if task:
+            task.cancel()
+        await self._stop(connection, conversation_id)
 
     async def remove(self, connection):
-        for key in list(self.tasks):
+        for key in list(self.active):
             if key[0] == connection.id:
-                self.tasks.pop(key).cancel()
-                await self.registry.set_typing(connection, key[1], False)
-                await self.broadcast(connection, key[1], False)
+                await self.stop(connection, key[1])
 
     async def close(self):
         tasks = list(self.tasks.values())
         self.tasks.clear()
+        self.active.clear()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

@@ -70,9 +70,9 @@ def should_skip_rate_limit(path: str) -> bool:
     return normalized in SKIP_PREFIXES
 
 
-def rate_limit_key(kind: str, ip: str, path: str) -> str:
+def rate_limit_key(kind: str, subject: str, path: str) -> str:
     safe_path = re.sub(r"[^a-zA-Z0-9/_-]", "_", path)[:120]
-    return f"gateway:rl:{kind}:{ip}:{safe_path}"
+    return f"gateway:rl:{kind}:{subject}:{safe_path}"
 
 
 async def check_rate_limits(
@@ -82,31 +82,16 @@ async def check_rate_limits(
     enabled: bool,
     auth_limit: int,
     auth_window: int,
-    api_limit: int,
-    api_window: int,
 ) -> JSONResponse | None:
     if not enabled or store is None or should_skip_rate_limit(request.url.path):
         return None
 
     path = normalize_path(request.url.path)
-    if not path.startswith("/api/v1/"):
-        return None
-
-    ip = client_ip(request)
-    if is_sensitive_auth_path(path):
-        allowed, retry_after = await store.consume(
-            rate_limit_key("auth", ip, path), auth_limit, auth_window
-        )
-        if not allowed:
-            return JSONResponse(
-                {"detail": "Too many requests", "retry_after": retry_after},
-                status_code=429,
-                headers={"Retry-After": str(retry_after)},
-            )
+    if not path.startswith("/api/v1/") or not is_sensitive_auth_path(path):
         return None
 
     allowed, retry_after = await store.consume(
-        rate_limit_key("api", ip, "public"), api_limit, api_window
+        rate_limit_key("auth", client_ip(request), path), auth_limit, auth_window
     )
     if not allowed:
         return JSONResponse(

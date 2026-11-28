@@ -7,6 +7,7 @@ from app.config import MediaSettings
 def test_production_requires_internal_auth_configuration():
     with pytest.raises(ValidationError, match="INTERNAL_SERVICE_TOKEN"):
         MediaSettings(
+            _env_file=None,
             app_env="production",
             media_storage_backend="s3",
             aws_region="ap-south-1",

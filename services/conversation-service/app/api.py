@@ -22,7 +22,9 @@ from app.models import (
     MStatus,
 )
 from app.schemas import (
+    DISAPPEAR_TIMERS,
     DirectIn,
+    DisappearIn,
     GroupIn,
     MemberIds,
     PersonalDirectIn,
@@ -88,6 +90,7 @@ def out(c, m=None, s=None, count=None):
         "description": c.description,
         "avatar_media_id": str(c.avatar_media_id) if c.avatar_media_id else None,
         "status": c.status,
+        "e2ee_required": c.e2ee_required,
         "role": m.role if m else None,
         "state": {
             "is_archived": s.is_archived,
@@ -99,6 +102,7 @@ def out(c, m=None, s=None, count=None):
         if s
         else None,
         "member_count": count,
+        "disappear_after_seconds": c.disappear_after_seconds,
     }
 
 
@@ -324,9 +328,7 @@ async def delete_conversation(
 ):
     async with session.begin():
         c = await get_conversation(cid, p[0], session)
-        await ConversationService().delete_group(
-            session, c, p[1], request.state.correlation_id
-        )
+        await ConversationService().delete_group(session, c, p[1], request.state.correlation_id)
     return out(c)
 
 
@@ -433,6 +435,38 @@ async def update(
     return out(c)
 
 
+@router.patch("/{cid}/disappearing")
+async def disappearing(
+    cid: UUID,
+    payload: DisappearIn,
+    request: Request,
+    p=Depends(principal),
+    session: AsyncSession = Depends(db),
+):
+    seconds = payload.disappear_after_seconds
+    if seconds not in DISAPPEAR_TIMERS:
+        raise DomainError(
+            "DISAPPEAR_TIMER_INVALID",
+            "Use 24 hours, 7 days, 30 days, 90 days, or 5 months.",
+            422,
+        )
+    async with session.begin():
+        c = await get_conversation(cid, p[0], session)
+        mine = await ConversationService().mine(session, c.id, p[1])
+        Authorization.view(mine)
+        if c.type == CType.GROUP:
+            Authorization.manage(mine)
+        c.disappear_after_seconds = seconds
+        await event(
+            session,
+            "conversation.updated.v1",
+            c,
+            request.state.correlation_id,
+            ["disappear_after_seconds"],
+        )
+    return out(c, mine)
+
+
 @router.patch("/{cid}/state")
 async def state(
     cid: UUID, payload: StateIn, p=Depends(principal), session: AsyncSession = Depends(db)
@@ -446,9 +480,15 @@ async def state(
                 .where(MemberState.conversation_id == c.id, MemberState.member_id == p[1])
                 .with_for_update()
             )
-        ).scalar_one()
+        ).scalar_one_or_none()
+        if s is None:
+            s = MemberState(conversation_id=c.id, member_id=p[1])
+            session.add(s)
+            await session.flush()
         for k, v in payload.model_dump(exclude_unset=True).items():
             setattr(s, k, v)
+        await session.flush()
+        await session.refresh(s)
         member = await ConversationService().mine(session, c.id, p[1])
         await event(session, "conversation.state_updated.v1", c, "", ["state"], member, state=s)
     return {"status": "UPDATED"}
@@ -482,11 +522,7 @@ async def authorize_send(
                 "member_status": None,
             }
     member = await ConversationService().mine(session, c.id, member_id)
-    allowed = (
-        c.status == CStatus.ACTIVE
-        and member is not None
-        and member.status == MStatus.ACTIVE
-    )
+    allowed = c.status == CStatus.ACTIVE and member is not None and member.status == MStatus.ACTIVE
     if allowed and c.type == CType.DIRECT:
         peers = (
             await session.scalars(
@@ -533,6 +569,7 @@ async def authorize_send(
         "conversation_id": str(c.id),
         "organization_id": str(c.organization_id) if c.organization_id else None,
         "conversation_type": c.type,
+        "e2ee_required": c.e2ee_required,
         "member_id": str(member_id),
         "user_id": str(member.user_id) if member and member.user_id else None,
         "member_status": member.status if member else None,

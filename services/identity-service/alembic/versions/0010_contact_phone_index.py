@@ -11,10 +11,18 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column("identities", sa.Column("contact_phone_digest", sa.String(64), nullable=True))
-    op.create_index(
-        "ix_identities_contact_phone_digest", "identities", ["contact_phone_digest"], unique=True
-    )
+    inspector = sa.inspect(op.get_bind())
+    columns = {column["name"] for column in inspector.get_columns("identities")}
+    if "contact_phone_digest" not in columns:
+        op.add_column("identities", sa.Column("contact_phone_digest", sa.String(64), nullable=True))
+    indexes = {index["name"] for index in inspector.get_indexes("identities")}
+    if "ix_identities_contact_phone_digest" not in indexes:
+        op.create_index(
+            "ix_identities_contact_phone_digest",
+            "identities",
+            ["contact_phone_digest"],
+            unique=True,
+        )
 
 
 def downgrade():

@@ -25,6 +25,12 @@ class SettingsTabScreen extends ConsumerWidget {
             onTap: () => context.push('/profile'),
           ),
           ListTile(
+            leading: const Icon(Icons.security_outlined),
+            title: const Text('Account and security'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => context.push('/account'),
+          ),
+          ListTile(
             leading: const Icon(Icons.apartment_outlined),
             title: const Text('Organization memberships'),
             trailing: const Icon(Icons.chevron_right_rounded),
@@ -35,18 +41,21 @@ class SettingsTabScreen extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.lock_outline_rounded),
             title: const Text('Privacy'),
+            subtitle: const Text('Visibility, read receipts, and discovery'),
             onTap: () => context.push('/privacy'),
           ),
           ListTile(
             leading: const Icon(Icons.notifications_none_rounded),
             title: const Text('Notifications'),
+            subtitle: const Text('Messages, groups, sounds, and previews'),
             onTap: () => context.push('/notifications'),
           ),
           ListTile(
             leading: const Icon(Icons.palette_outlined),
             title: const Text('Appearance'),
             subtitle: Text(_appearanceLabel(themeMode)),
-            onTap: () => _showAppearanceSheet(context, ref),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => context.push('/appearance'),
           ),
           ListTile(
             leading: const Icon(Icons.devices_other_rounded),
@@ -55,7 +64,10 @@ class SettingsTabScreen extends ConsumerWidget {
           ),
           const SizedBox(height: GcSpacing.md),
           ListTile(
-            leading: Icon(Icons.logout_rounded, color: Theme.of(context).colorScheme.error),
+            leading: Icon(
+              Icons.logout_rounded,
+              color: Theme.of(context).colorScheme.error,
+            ),
             title: Text(
               'Log out',
               style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -81,30 +93,6 @@ class SettingsTabScreen extends ConsumerWidget {
     }
   }
 
-  static void _showAppearanceSheet(BuildContext context, WidgetRef ref) {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final mode in ThemeMode.values)
-              ListTile(
-                title: Text(_appearanceLabel(mode)),
-                trailing: ref.watch(themeModeProvider) == mode
-                    ? const Icon(Icons.check_rounded)
-                    : null,
-                onTap: () {
-                  ref.read(themeModeProvider.notifier).setMode(mode);
-                  Navigator.pop(context);
-                },
-              ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _SectionHeader extends StatelessWidget {
@@ -117,9 +105,8 @@ class _SectionHeader extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: GcSpacing.xs, top: GcSpacing.xs),
       child: Text(
         title,
-        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: Theme.of(context).colorScheme.primary,
-            ),
+        style: Theme.of(context).textTheme.labelLarge
+            ?.copyWith(color: Theme.of(context).colorScheme.primary),
       ),
     );
   }

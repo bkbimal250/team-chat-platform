@@ -3,10 +3,6 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { Contacts } from "@/features/contacts/contacts";
 import { contactsApi } from "@/features/contacts/api";
 import { ApiError } from "@/workspace/lib/api/client";
-const { push } = vi.hoisted(() => ({push: vi.fn()}));
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
-}));
 vi.mock("@/workspace/features/auth/auth-provider", () => ({
   useAuth: () => ({ session: { organization_id: null } }),
 }));
@@ -63,6 +59,7 @@ it("manual country entry sends canonical phone and private label", async () => {
   render(<Contacts />);
   await screen.findByText(/No contacts yet/);
   fireEvent.click(screen.getByRole("button", {name:"Add contact"}));
+  fireEvent.change(screen.getByRole("combobox", { name: "Country" }), { target: { value: "US" } });
   fireEvent.change(screen.getByLabelText("Private name (optional)"), {
     target: { value: "Office friend" },
   });
@@ -75,6 +72,9 @@ it("manual country entry sends canonical phone and private label", async () => {
       phone: "+12025550123",
       country: "US",
       local_label: "Office friend",
+      given_name: null,
+      family_name: null,
+      phone_display: "+1 202 555 0123",
     }),
   );
   await screen.findByText("Office friend");
@@ -185,11 +185,10 @@ it("international country context is explicit and local name is optional", async
   render(<Contacts/>);
   await screen.findByText(/No contacts yet/);
   fireEvent.click(screen.getByRole("button", {name:"Add contact"}));
-  fireEvent.change(screen.getByLabelText("Country"),{target:{value:"United Kingdom"}});
   fireEvent.change(screen.getByRole("combobox"),{target:{value:"GB"}});
   fireEvent.change(screen.getByLabelText("Phone number"),{target:{value:"02079460018"}});
   fireEvent.click(screen.getByText("Save contact"));
-  await waitFor(()=>expect(contactsApi.add).toHaveBeenCalledWith({phone:"+442079460018",country:"GB",local_label:null}));
+  await waitFor(()=>expect(contactsApi.add).toHaveBeenCalledWith({phone:"+442079460018",country:"GB",local_label:null,given_name:null,family_name:null,phone_display:"+44 20 7946 0018"}));
 });
 it("pagination uses server cursor and deduplicates repeated rows", async () => {
   vi.mocked(contactsApi.list).mockResolvedValueOnce({items:[contact],next_cursor:"cursor"}).mockResolvedValueOnce({items:[contact,{...contact,id:"d",local_label:"Second"}],next_cursor:null});
@@ -200,7 +199,7 @@ it("pagination uses server cursor and deduplicates repeated rows", async () => {
   expect(within(screen.getByRole("list")).getAllByText("Office friend")).toHaveLength(1);
 });
 
-it("Message creates from the saved contact and opens the real chat route", async () => {
+it("Message creates a conversation and hands it to the app without changing the URL", async () => {
   vi.mocked(contactsApi.list).mockResolvedValue({items:[contact],next_cursor:null});
   vi.mocked(contactsApi.message).mockResolvedValue({
     id: "conversation-123",
@@ -211,13 +210,19 @@ it("Message creates from the saved contact and opens the real chat route", async
     status: "ACTIVE",
     member_count: 2,
   });
+  const opened = vi.fn();
+  window.addEventListener("globalchat:open-conversation", opened);
+  const originalUrl = window.location.pathname + window.location.search;
   render(<Contacts/>);
   fireEvent.click(
     await within(screen.getByRole("list")).findByRole("button", {
       name: /Office friend.*On GlobalChat/,
     }),
   );
-  await waitFor(() => expect(push).toHaveBeenCalledWith("/?conversation=conversation-123"));
+  await waitFor(() => expect(opened).toHaveBeenCalledOnce());
+  expect((opened.mock.calls[0][0] as CustomEvent).detail.id).toBe("conversation-123");
+  expect(window.location.pathname + window.location.search).toBe(originalUrl);
+  window.removeEventListener("globalchat:open-conversation", opened);
   expect(contactsApi.message).toHaveBeenCalledExactlyOnceWith("c");
 });
 it("Message failure remains safe and does not navigate", async () => {
@@ -230,5 +235,4 @@ it("Message failure remains safe and does not navigate", async () => {
     }),
   );
   await screen.findByText(/unavailable for messaging/);
-  expect(push).not.toHaveBeenCalled();
 });

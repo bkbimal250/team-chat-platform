@@ -4,9 +4,9 @@ from uuid import uuid4
 
 import pytest
 
+from app.schemas import SendMessage
 from app.serialization import message_view
 from app.services import send
-from app.schemas import SendMessage
 
 
 @pytest.mark.asyncio
@@ -38,6 +38,9 @@ async def test_forward_copies_source_content(monkeypatch):
                 return self.pending.pop(0)
             return None
 
+        async def get(self, *_):
+            return SimpleNamespace(e2ee_required=False)
+
         def add(self, value):
             self.added.append(value)
 
@@ -67,11 +70,13 @@ def test_deleted_message_returns_tombstone():
         sender_member_id=uuid4(),
         sequence=3,
         status="DELETED",
+        created_at=datetime.now(UTC),
         deleted_at=datetime.now(UTC),
         text="secret",
         attachment={"media_id": "x"},
     )
     view = message_view(message, [{"reaction": "ok"}])
     assert view["status"] == "DELETED"
+    assert view["created_at"]
     assert "text" not in view and "attachment" not in view
     assert view["reactions"] == [{"reaction": "ok"}]

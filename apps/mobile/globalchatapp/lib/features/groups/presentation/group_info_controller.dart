@@ -1,13 +1,23 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../services/api/models/contact_models.dart';
+import '../../../services/api/providers/api_providers.dart';
 import '../application/group_providers.dart';
 import '../domain/group.dart';
 import '../domain/group_repository.dart';
+
+class DirectChatProfile {
+  const DirectChatProfile({required this.title, this.subtitle, this.userId});
+  final String title;
+  final String? subtitle;
+  final String? userId;
+}
 
 class GroupInfoState {
   const GroupInfoState({
     this.loading = false,
     this.group,
+    this.direct,
     this.current,
     this.error,
     this.isMutating = false,
@@ -16,6 +26,7 @@ class GroupInfoState {
 
   final bool loading;
   final GroupDetails? group;
+  final DirectChatProfile? direct;
   final GroupMember? current;
   final String? error;
   final bool isMutating;
@@ -59,6 +70,26 @@ class GroupInfoController extends Notifier<GroupInfoState> {
     try {
       final group = await _repository.getGroup(conversationId);
       if (group == null) {
+        final conversation = await ref
+            .read(conversationsApiProvider)
+            .getConversation(conversationId);
+        if (!conversation.isGroup) {
+          final contacts = await ref.read(contactsApiProvider).list();
+          final match = contacts.cast<ContactDto?>().firstWhere(
+                (c) => c!.title == conversation.listTitle,
+                orElse: () => null,
+              );
+          state = GroupInfoState(
+            loading: false,
+            conversationId: conversationId,
+            direct: DirectChatProfile(
+              title: conversation.listTitle,
+              subtitle: match?.subtitle ?? match?.title,
+              userId: match?.userId,
+            ),
+          );
+          return;
+        }
         state = GroupInfoState(
           loading: false,
           conversationId: conversationId,

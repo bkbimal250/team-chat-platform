@@ -10,6 +10,14 @@ const countries = countryData as {
   name: string;
   dial: string;
 }[];
+export function flagEmoji(code: string): string {
+  return code
+    .toUpperCase()
+    .replace(/[^A-Z]/g, "")
+    .slice(0, 2)
+    .replace(/./g, (char) => String.fromCodePoint(127397 + char.charCodeAt(0)));
+}
+
 export function registrationPhone(value: string, country: CountryCode): string {
   const phone = parsePhoneNumberFromString(value.trim(), country);
   if (!phone?.isValid())
@@ -47,21 +55,29 @@ export function CountryPhone({
   const filtered = countries.filter((item) =>
     `${item.name} ${item.code} +${item.dial}`.toLowerCase().includes(query),
   );
+  const selected = countries.find((item) => item.code === country);
   const options = filtered.some((item) => item.code === country)
     ? filtered
-    : [countries.find((item) => item.code === country)!, ...filtered];
+    : [selected!, ...filtered];
   const fieldClass =
     "mt-1 w-full rounded-xl border border-aurora-border bg-aurora-surface px-3 py-2 text-sm text-aurora-text placeholder:text-aurora-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-aurora-primary";
   return (
     <fieldset className="space-y-3" disabled={disabled}>
       <legend className="text-sm font-medium text-aurora-text">{legend}</legend>
+      {selected && (
+        <p className="text-sm text-aurora-muted" aria-live="polite">
+          {flagEmoji(selected.code)} {selected.name} (+{selected.dial})
+        </p>
+      )}
       <label className="block text-sm font-medium text-aurora-text">
         Country
         <input
+          name="countrySearch"
           type="search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          placeholder="Search by name or +code…"
+          placeholder="Search by name, flag region, or +code…"
+          autoComplete="off"
           className={fieldClass}
         />
       </label>
@@ -74,6 +90,7 @@ export function CountryPhone({
         <label className="block text-sm font-medium text-aurora-text">
           Region
           <select
+            name="country"
             value={country}
             onChange={(event) =>
               onCountryChange(event.target.value as CountryCode)
@@ -82,7 +99,7 @@ export function CountryPhone({
           >
             {options.map((item) => (
               <option key={item.code} value={item.code}>
-                {item.name} (+{item.dial})
+                {flagEmoji(item.code)} {item.name} (+{item.dial})
               </option>
             ))}
           </select>
@@ -90,6 +107,7 @@ export function CountryPhone({
         <label className="block text-sm font-medium text-aurora-text">
           Phone number
           <input
+            name="phone"
             required={required}
             type="tel"
             inputMode="tel"

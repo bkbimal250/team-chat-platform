@@ -10,7 +10,7 @@ export function ContactsWelcome() {
         <EmptyState
           icon={UserRound}
           title="Your contacts"
-          detail="Select someone from the list to open a chat. People on GlobalChat open in Chats, just like WhatsApp."
+          detail="Select someone from the list to open a chat. GlobalChat contacts open in Chats."
         />
         <p className="mt-6 flex items-center justify-center gap-2 text-xs text-aurora-muted">
           <MessageCircle className="size-4" aria-hidden />

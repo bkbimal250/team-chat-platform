@@ -95,7 +95,6 @@ void main() {
     final controller = container.read(groupInfoProvider.notifier);
     controller.mount('g1');
     await Future<void>.delayed(Duration.zero);
-    final current = container.read(groupInfoProvider).current!;
     final result = await controller.leaveGroup();
     expect(result, isTrue);
     expect(left, isTrue);

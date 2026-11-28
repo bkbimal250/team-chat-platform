@@ -105,6 +105,8 @@ async def test_human_conversation_member_event_contains_authoritative_identity()
         organization_id="organization-id",
         type=CType.GROUP,
         status=CStatus.ACTIVE,
+        e2ee_required=False,
+        disappear_after_seconds=None,
         created_at=None,
         updated_at=None,
     )

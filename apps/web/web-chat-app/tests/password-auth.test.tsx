@@ -9,6 +9,8 @@ const tokens = { access_token: "test-access", refresh_token: "test-refresh" };
 it("logs in with email through Gateway without requesting OTP", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify(tokens), { status: 200 })); vi.stubGlobal("fetch", fetch);
   const success = vi.fn(); render(<PasswordLogin onAuthenticated={success} />); const user = userEvent.setup({delay:null});
+  expect(screen.getByLabelText("Email").getAttribute("name")).toBe("email");
+  expect(screen.getByLabelText("Password").getAttribute("name")).toBe("password");
   await user.click(screen.getByLabelText("Email")); await user.paste("employee@example.test"); await user.click(screen.getByLabelText("Password")); await user.paste("Long password 123!"); await user.click(screen.getByRole("button", { name: "Sign In" }));
   await waitFor(() => expect(success).toHaveBeenCalledOnce()); expect(fetch.mock.calls[0][0]).toBe("/api/gateway/api/v1/auth/login");
 });

@@ -2,6 +2,7 @@ import '../../security/e2ee/repositories/e2ee_keys_repository.dart';
 import '../../security/e2ee/repositories/http_e2ee_keys_repository.dart';
 import '../../security/e2ee/services/device_identity_service.dart';
 import '../../security/e2ee/services/e2ee_foundation.dart';
+import '../../security/e2ee/util/device_filter.dart';
 import '../api/e2ee/e2ee_api.dart';
 import '../auth/session_storage.dart';
 import 'signal_device_id.dart';
@@ -29,10 +30,10 @@ class DeviceCryptoBootstrap {
     DeviceIdentityService? deviceIdentity,
     E2eeApi? e2eeApi,
     SignalDeviceIdRegistry? signalIds,
-  })  : _sessionStorage = sessionStorage ?? SessionStorage(),
-        _deviceIdentity = deviceIdentity ?? DeviceIdentityService(),
-        _e2eeApi = e2eeApi,
-        _signalIds = signalIds ?? SignalDeviceIdRegistry();
+  }) : _sessionStorage = sessionStorage ?? SessionStorage(),
+       _deviceIdentity = deviceIdentity ?? DeviceIdentityService(),
+       _e2eeApi = e2eeApi,
+       _signalIds = signalIds ?? SignalDeviceIdRegistry();
 
   final SessionStorage _sessionStorage;
   final DeviceIdentityService _deviceIdentity;
@@ -40,13 +41,11 @@ class DeviceCryptoBootstrap {
   final SignalDeviceIdRegistry _signalIds;
 
   E2eeKeysRepository _keysRepo(String backendDeviceId) {
-    if (_e2eeApi == null) {
+    final api = _e2eeApi;
+    if (api == null) {
       return GatewayE2eeKeysRepository();
     }
-    return HttpE2eeKeysRepository(
-      _e2eeApi!,
-      backendDeviceId: backendDeviceId,
-    );
+    return HttpE2eeKeysRepository(api, backendDeviceId: backendDeviceId);
   }
 
   Future<DeviceCryptoBootstrapResult> run({
@@ -86,11 +85,52 @@ class DeviceCryptoBootstrap {
       deviceId: signalDeviceId,
     );
     final bundle = await _deviceIdentity.prepareUploadBundle(handle);
-    final publish = await _keysRepo(backendDeviceId).publishDeviceBundle(bundle);
+    final publish = await _keysRepo(backendDeviceId)
+        .publishDeviceBundle(bundle);
     await _sessionStorage.setKeysPublished(publish.isSuccess);
     return DeviceCryptoBootstrapResult(
       localReady: true,
       publishResult: publish,
+    );
+  }
+
+  /// Republish local keys if this JWT device has no server bundle.
+  /// Never mints a replacement identity key for an existing device.
+  Future<DeviceCryptoBootstrapResult> ensurePublishedOnServer({
+    required String identityId,
+    required String backendDeviceId,
+  }) async {
+    final api = _e2eeApi;
+    if (api == null) {
+      return const DeviceCryptoBootstrapResult(
+        localReady: true,
+        publishResult: E2eePublishResult(
+          status: E2eePublishStatus.notConfigured,
+          message: GatewayE2eeKeysRepository.notConfiguredMessage,
+        ),
+      );
+    }
+    try {
+      final devices = await api.listUserDevices(identityId);
+      for (final device in devices) {
+        if (device.deviceId == backendDeviceId &&
+            isEncryptableE2eeDevice(device)) {
+          await _sessionStorage.setCryptoReady(true);
+          await _sessionStorage.setKeysPublished(true);
+          return const DeviceCryptoBootstrapResult(
+            localReady: true,
+            publishResult: E2eePublishResult(
+              status: E2eePublishStatus.published,
+            ),
+          );
+        }
+      }
+    } catch (_) {
+      // Network/list failure — try a local republish of the existing identity.
+    }
+    return retryPublish(
+      identityId: identityId,
+      backendDeviceId: backendDeviceId,
     );
   }
 }

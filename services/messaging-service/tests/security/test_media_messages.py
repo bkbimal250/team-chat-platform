@@ -5,7 +5,7 @@ import pytest
 
 from app.core import DomainError
 from app.events import apply_projection
-from app.models import MediaProjection
+from app.models import ConversationProjection, MediaProjection
 from app.schemas import SendMessage
 from app.services import media_attachment
 
@@ -15,6 +15,8 @@ class Db:
         self.row, self.added = row, []
 
     async def get(self, model, key):
+        if model is ConversationProjection:
+            return SimpleNamespace(e2ee_required=False)
         return self.row
 
     async def scalar(self, query):
@@ -50,6 +52,23 @@ async def test_verified_attachment_metadata_is_server_owned():
     result = await media_attachment(Db(row), p, cid, body)
     assert result == {"media_id": str(row.id), **row.metadata_json}
     assert "object_key" not in result
+
+
+@pytest.mark.asyncio
+async def test_e2ee_message_rejects_plaintext_media_reference():
+    p, cid, row, _ = fixture()
+    envelope = {
+        "mode": "direct",
+        "message_type": 2,
+        "ciphertext": "ciphertext",
+        "device_payloads": [{"device_id": uuid4(), "message_type": 2, "ciphertext": "ciphertext"}],
+    }
+    body = SendMessage(client_message_id=uuid4(), type="E2EE", media_id=row.id, e2ee=envelope)
+    with pytest.raises(DomainError) as error:
+        await media_attachment(Db(row), p, cid, body)
+    assert error.value.code == "MEDIA_ENCRYPTION_REQUIRED"
+    row.metadata_json["mime_type"] = "application/octet-stream"
+    assert (await media_attachment(Db(row), p, cid, body))["media_id"] == str(row.id)
 
 
 @pytest.mark.asyncio

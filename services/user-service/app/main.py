@@ -20,6 +20,11 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from app.appearance import (
+    THEME_PREFERENCE_FROM_MODE,
+    normalize_appearance,
+)
+from app.retention import normalize_retention
 from app.auth import AuthContext, require_authenticated_context
 from app.config import get_settings
 from app.contacts_runtime import lifespan
@@ -70,6 +75,8 @@ class UserPreferences(Base):
     enter_to_send: Mapped[bool] = mapped_column(default=True)
     media_auto_download: Mapped[bool] = mapped_column(default=True)
     link_preview_enabled: Mapped[bool] = mapped_column(default=True)
+    appearance: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    message_retention_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class UserPrivacySettings(Base):
@@ -79,8 +86,10 @@ class UserPrivacySettings(Base):
     about_visibility: Mapped[str] = mapped_column(String(20), default="ORGANIZATION")
     online_status_visibility: Mapped[str] = mapped_column(String(20), default="ORGANIZATION")
     last_seen_visibility: Mapped[str] = mapped_column(String(20), default="NOBODY")
+    group_invitation_visibility: Mapped[str] = mapped_column(String(20), default="EVERYONE")
     read_receipts_enabled: Mapped[bool] = mapped_column(default=True)
     discoverable: Mapped[bool] = mapped_column(default=True, server_default="true")
+    privacy_exceptions: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
 
 class MembershipProjection(Base):
@@ -160,6 +169,8 @@ class SettingsPatch(BaseModel):
     enter_to_send: bool | None = None
     media_auto_download: bool | None = None
     link_preview_enabled: bool | None = None
+    appearance: dict | None = None
+    message_retention_seconds: int | None = None
 
 
 class PrivacyPatch(BaseModel):
@@ -167,8 +178,10 @@ class PrivacyPatch(BaseModel):
     about_visibility: str | None = None
     online_status_visibility: str | None = None
     last_seen_visibility: str | None = None
+    group_invitation_visibility: str | None = None
     read_receipts_enabled: bool | None = None
     discoverable: bool | None = None
+    privacy_exceptions: dict | None = None
 
 
 async def current_user(session: AsyncSession, context: AuthContext) -> User:
@@ -239,6 +252,64 @@ async def block_check(body: BlockCheck, session: AsyncSession = Depends(db)):
     return {"blocked": await session.scalar(q) is not None}
 
 
+@app.post("/internal/v1/users/retention-preference", dependencies=[Depends(internal)])
+async def retention_preference(body: ProjectionRequest, session: AsyncSession = Depends(db)):
+    if not body.user_ids:
+        return {"policies": {}}
+    users = (
+        await session.scalars(
+            select(User).where((User.id.in_(body.user_ids)) | (User.identity_id.in_(body.user_ids)))
+        )
+    ).all()
+    prefs = {}
+    if users:
+        rows = (
+            await session.scalars(
+                select(UserPreferences).where(
+                    UserPreferences.user_id.in_([user.id for user in users])
+                )
+            )
+        ).all()
+        prefs = {row.user_id: row.message_retention_seconds for row in rows}
+    by_id = {user.id: user for user in users}
+    by_identity = {user.identity_id: user for user in users}
+    policies = {}
+    for requested in body.user_ids:
+        user = by_id.get(requested) or by_identity.get(requested)
+        stored = None if user is None else prefs.get(user.id)
+        policies[str(requested)] = normalize_retention(stored)
+    return {"policies": policies}
+
+
+@app.post("/internal/v1/users/receipt-policy", dependencies=[Depends(internal)])
+async def receipt_policy(body: ProjectionRequest, session: AsyncSession = Depends(db)):
+    """Read-receipt flags for personal chats. Missing users default to enabled."""
+    if not body.user_ids:
+        return {"policies": {}}
+    users = (
+        await session.scalars(
+            select(User).where((User.id.in_(body.user_ids)) | (User.identity_id.in_(body.user_ids)))
+        )
+    ).all()
+    privacy_by_user = {}
+    if users:
+        privacy_rows = (
+            await session.scalars(
+                select(UserPrivacySettings).where(
+                    UserPrivacySettings.user_id.in_([user.id for user in users])
+                )
+            )
+        ).all()
+        privacy_by_user = {row.user_id: row.read_receipts_enabled for row in privacy_rows}
+    by_id = {user.id: user for user in users}
+    by_identity = {user.identity_id: user for user in users}
+    policies = {}
+    for requested in body.user_ids:
+        user = by_id.get(requested) or by_identity.get(requested)
+        policies[str(requested)] = True if user is None else privacy_by_user.get(user.id, True)
+    return {"policies": policies}
+
+
 @app.post("/internal/v1/users/projections", dependencies=[Depends(internal)])
 async def projections(body: ProjectionRequest, session: AsyncSession = Depends(db)):
     users = (await session.scalars(select(User).where(User.id.in_(body.user_ids)))).all()
@@ -288,7 +359,11 @@ async def preferences(
     value = await session.get(UserPreferences, user.id)
     if not value:
         raise HTTPException(404, "preferences not provisioned")
-    return {key: getattr(value, key) for key in SettingsPatch.model_fields}
+    payload = {key: getattr(value, key) for key in SettingsPatch.model_fields}
+    payload["message_retention_seconds"] = normalize_retention(
+        payload.get("message_retention_seconds")
+    )
+    return payload
 
 
 @app.patch("/api/v1/users/me/preferences")
@@ -303,10 +378,24 @@ async def update_preferences(
         if not value:
             value = UserPreferences(user_id=user.id)
             session.add(value)
-        for key, item in body.model_dump(exclude_unset=True).items():
+        data = body.model_dump(exclude_unset=True)
+        if "appearance" in data:
+            data["appearance"] = normalize_appearance(data["appearance"])
+            data["theme_preference"] = THEME_PREFERENCE_FROM_MODE[
+                data["appearance"]["theme_mode"]
+            ]
+        if "message_retention_seconds" in data:
+            data["message_retention_seconds"] = normalize_retention(
+                data["message_retention_seconds"]
+            )
+        for key, item in data.items():
             setattr(value, key, item)
         outbox(session, user, "user.preferences_updated.v1")
-    return {key: getattr(value, key) for key in SettingsPatch.model_fields}
+    payload = {key: getattr(value, key) for key in SettingsPatch.model_fields}
+    payload["message_retention_seconds"] = normalize_retention(
+        payload.get("message_retention_seconds")
+    )
+    return payload
 
 
 @app.post("/api/v1/users/{user_id}/block")
@@ -400,11 +489,15 @@ async def update_privacy(
         if value is None:
             value = UserPrivacySettings(user_id=user.id)
             session.add(value)
+        from app.privacy import normalize_exceptions
+
         for key, item in body.model_dump(exclude_unset=True).items():
             if key in {"discoverable", "read_receipts_enabled"} and item is None:
                 raise HTTPException(422, "privacy flags must be true or false")
             if key.endswith("visibility") and item not in allowed:
                 raise HTTPException(422, "invalid visibility")
+            if key == "privacy_exceptions":
+                item = normalize_exceptions(item)
             setattr(value, key, item)
         outbox(session, user, "user.privacy_updated.v1")
     return {key: getattr(value, key) for key in PrivacyPatch.model_fields}
@@ -421,7 +514,10 @@ async def blocked_users(
         .join(UserBlock, UserBlock.blocked_user_id == User.id)
         .where(UserBlock.blocker_user_id == user.id)
     )
-    return {"users": [projection(item) for item in rows]}
+    # Blocking is a safety action, not permission to read a target's private profile.
+    return {
+        "users": [{"user_id": str(item.id), "display_name": item.display_name} for item in rows]
+    }
 
 
 @app.get("/api/v1/users/search")
@@ -445,6 +541,15 @@ async def search_users(
     if len(q.strip()) < 2:
         raise HTTPException(422, "query must contain at least two characters")
     limit = min(max(limit, 1), 50)
+    requester = await current_user(session, context)
+    blocked = (
+        select(UserBlock.id)
+        .where(
+            ((UserBlock.blocker_user_id == requester.id) & (UserBlock.blocked_user_id == User.id))
+            | ((UserBlock.blocker_user_id == User.id) & (UserBlock.blocked_user_id == requester.id))
+        )
+        .exists()
+    )
     query = (
         select(User, MembershipProjection.member_id, UserPrivacySettings)
         .join(MembershipProjection, membership_user_join())
@@ -454,6 +559,7 @@ async def search_users(
             MembershipProjection.status == "ACTIVE",
             User.status == "ACTIVE",
             User.deleted_at.is_(None),
+            ~blocked,
             User.display_name.ilike(f"%{q.strip()}%"),
         )
         .limit(limit * 2)
@@ -471,40 +577,48 @@ async def search_users(
 @app.get("/api/v1/users/{user_id}")
 async def get_profile(
     user_id: uuid.UUID,
+    request: Request,
     context: AuthContext = Depends(require_authenticated_context),
     session: AsyncSession = Depends(db),
 ):
+    from app.profile_photos import visible as field_visible
     from app.workspace import (
         membership_user_join,
         require_active_workspace_member,
-        workspace_directory_visible,
-        workspace_profile,
     )
 
     target = await session.get(User, user_id)
-    if target is None or target.deleted_at is not None:
+    if target is None or target.deleted_at is not None or target.status != "ACTIVE":
         raise HTTPException(404, "user not found")
     if target.identity_id == context.identity_id:
         return projection(target)
-    if context.organization_id is None:
-        raise HTTPException(404, "user not found")
-    await require_active_workspace_member(session, context)
-    visible = await session.scalar(
-        select(MembershipProjection.id)
-        .select_from(MembershipProjection)
-        .join(User, membership_user_join())
-        .where(
-            MembershipProjection.organization_id == context.organization_id,
-            User.id == target.id,
-            MembershipProjection.status == "ACTIVE",
+    viewer = await current_user(session, context)
+    if context.organization_id is not None:
+        await require_active_workspace_member(session, context)
+        membership = await session.scalar(
+            select(MembershipProjection.id)
+            .select_from(MembershipProjection)
+            .join(User, membership_user_join())
+            .where(
+                MembershipProjection.organization_id == context.organization_id,
+                User.id == target.id,
+                MembershipProjection.status == "ACTIVE",
+            )
         )
-    )
-    if visible is None:
+        if membership is None:
+            raise HTTPException(404, "user not found")
+    photo_visible = await field_visible(session, viewer, target, request)
+    about_visible = await field_visible(session, viewer, target, request, "about_visibility")
+    if not photo_visible and not about_visible:
         raise HTTPException(404, "user not found")
-    privacy = await session.get(UserPrivacySettings, target.id)
-    if privacy is None or not workspace_directory_visible(privacy):
-        raise HTTPException(404, "user not found")
-    return workspace_profile(target, privacy)
+    avatar = active_avatar(target)
+    return {
+        "user_id": str(target.id),
+        "display_name": target.display_name,
+        "avatar_media_id": str(avatar) if avatar and photo_visible else None,
+        "about": target.about if about_visible else None,
+        "status": target.status,
+    }
 
 
 class OwnerProvision(BaseModel):

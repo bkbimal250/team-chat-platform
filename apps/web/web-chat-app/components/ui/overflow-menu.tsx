@@ -1,60 +1,81 @@
 "use client";
 
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ReactNode, useRef, useState } from "react";
 import { MoreVertical } from "lucide-react";
+import { AnchoredPopover, type PopoverAlign } from "./anchored-popover";
 import { IconButton, iconSize } from "./icon-button";
 
 export function OverflowMenu({
   label,
   items,
+  align = "end",
+  compact = false,
+  tooltip,
+  open: openProp,
+  onOpenChange,
 }: {
   label: string;
-  items: { id: string; label: string; icon?: ReactNode; onSelect: () => void }[];
+  items: {
+    id: string;
+    label: string;
+    icon?: ReactNode;
+    disabled?: boolean;
+    onSelect: () => void;
+  }[];
+  align?: PopoverAlign;
+  compact?: boolean;
+  tooltip?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-  }, [open]);
+  const [uncontrolled, setUncontrolled] = useState(false);
+  const open = openProp ?? uncontrolled;
+  const setOpen = (next: boolean) => {
+    onOpenChange?.(next);
+    if (openProp === undefined) setUncontrolled(next);
+  };
+  const anchorRef = useRef<HTMLDivElement>(null);
 
   return (
-    <div ref={root} className="relative">
+    <div ref={anchorRef} className="relative inline-flex">
       <IconButton
         label={label}
-        onClick={() => setOpen((v) => !v)}
-        className="text-aurora-muted"
+        tooltip={tooltip ?? !open}
+        onClick={() => setOpen(!open)}
+        className={`text-aurora-muted ${compact ? "size-7 p-1" : ""}`}
         aria-expanded={open}
+        aria-haspopup="menu"
       >
-        <MoreVertical className={iconSize} />
+        <MoreVertical className={compact ? "size-4 shrink-0" : iconSize} />
       </IconButton>
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 top-full z-30 mt-1 min-w-[11rem] rounded-xl border border-aurora-border bg-aurora-surface py-1 shadow-lg"
-        >
-          {items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="menuitem"
-              className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-aurora-surface-alt"
-              onClick={() => {
-                setOpen(false);
-                item.onSelect();
-              }}
-            >
-              {item.icon}
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <AnchoredPopover
+        open={open}
+        anchorRef={anchorRef}
+        onClose={() => setOpen(false)}
+        align={align}
+        side="bottom"
+        role="menu"
+        label={label}
+        className="min-w-[11rem] rounded-xl border border-aurora-border bg-aurora-surface py-1 text-aurora-text shadow-lg"
+      >
+        {items.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="menuitem"
+            disabled={item.disabled}
+            className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-aurora-surface-alt disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={() => {
+              if (item.disabled) return;
+              setOpen(false);
+              item.onSelect();
+            }}
+          >
+            {item.icon}
+            {item.label}
+          </button>
+        ))}
+      </AnchoredPopover>
     </div>
   );
 }

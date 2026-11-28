@@ -20,4 +20,11 @@ do
   $COMPOSE run --rm "$svc" python -m alembic upgrade head
 done
 
-echo "Migrations finished. Confirm identity revision includes 0011_device_e2ee_keys and messaging 0005_message_e2ee_envelope."
+echo "Migrations finished. Confirm heads:"
+echo "  organization-service  Django migrate --noinput"
+echo "  identity-service      0011_device_e2ee_keys"
+echo "  user-service          0009_message_retention"
+echo "  conversation-service  0005_disappearing_messages"
+echo "  messaging-service     0007_retention_indexes"
+echo "  media-service         0005_profile_photos"
+echo "  notification-api      0008_personal_preferences"

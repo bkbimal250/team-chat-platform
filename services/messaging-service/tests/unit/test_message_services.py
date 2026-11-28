@@ -20,6 +20,9 @@ class Db:
         self.scalar_calls += 1
         return next(self.values, None)
 
+    async def get(self, *_):
+        return SimpleNamespace(e2ee_required=False, type="GROUP")
+
     def add(self, value):
         self.added.append(value)
 
@@ -139,3 +142,19 @@ async def test_delivery_and_read_high_water_marks_are_monotonic(monkeypatch):
     assert state.last_delivered_sequence == 5 and state.last_read_sequence == 5
     with pytest.raises(DomainError, match="Read cannot exceed"):
         await services.mark(db, p, uuid4(), 6, True, "c")
+
+
+@pytest.mark.asyncio
+async def test_personal_read_receipts_stay_local_when_disabled(monkeypatch):
+    monkeypatch.setattr(services, "authorize", allow)
+
+    async def deny(*_):
+        return False
+
+    monkeypatch.setattr(services, "personal_read_receipts_allowed", deny)
+    p = Principal(uuid4(), uuid4(), uuid4(), None)
+    state = SimpleNamespace(last_delivered_sequence=3, last_read_sequence=0)
+    db = Db([state])
+    await services.mark(db, p, uuid4(), 3, True, "c")
+    assert state.last_read_sequence == 3
+    assert not any(getattr(item, "event_type", None) == "message.read.v1" for item in db.added)

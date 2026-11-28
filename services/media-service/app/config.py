@@ -1,6 +1,7 @@
 import sys
 from dataclasses import dataclass, field
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,6 +29,20 @@ class MediaSettings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_storage(self):
+        self.media_s3_endpoint_url = self.media_s3_endpoint_url or None
+        if self.media_storage_backend == "s3" and self.media_s3_endpoint_url:
+            endpoint = urlsplit(self.media_s3_endpoint_url)
+            if (
+                endpoint.scheme not in {"http", "https"}
+                or not endpoint.hostname
+                or endpoint.username
+                or endpoint.password
+                or endpoint.query
+                or endpoint.fragment
+            ):
+                raise ValueError(
+                    "MEDIA_S3_ENDPOINT_URL must be an HTTP(S) endpoint, not an S3 bucket URI"
+                )
         if self.media_storage_backend == "local" and len(self.local_storage_secret) < 32:
             raise ValueError("local storage requires a minimum 32-character signing secret")
         if self.app_env == "production" and self.media_storage_backend != "s3":
@@ -75,11 +90,23 @@ class MediaPolicy:
     multipart_url_batch_limit: int = 25
     allowed: dict[str, set[str]] = field(
         default_factory=lambda: {
-            "image": {"image/jpeg", "image/png", "image/webp"},
-            "video": {"video/mp4", "video/webm"},
-            "audio": {"audio/mpeg", "audio/ogg", "audio/wav", "audio/webm"},
-            "voice": {"audio/mpeg", "audio/ogg", "audio/wav", "audio/webm"},
-            "document": {"application/pdf"},
+            "image": {"image/jpeg", "image/png", "image/webp", "application/octet-stream"},
+            "video": {"video/mp4", "video/webm", "application/octet-stream"},
+            "audio": {
+                "audio/mpeg",
+                "audio/ogg",
+                "audio/wav",
+                "audio/webm",
+                "application/octet-stream",
+            },
+            "voice": {
+                "audio/mpeg",
+                "audio/ogg",
+                "audio/wav",
+                "audio/webm",
+                "application/octet-stream",
+            },
+            "document": {"application/pdf", "application/octet-stream"},
         }
     )
     maximum: dict[str, int] = field(

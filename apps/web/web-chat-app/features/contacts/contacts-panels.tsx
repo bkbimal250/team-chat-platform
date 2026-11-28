@@ -140,7 +140,7 @@ export function ContactsListPanel({
       <div className="border-b border-aurora-border p-3">
         <SearchField
           label="Search contacts"
-          placeholder="Search name or number"
+          placeholder="Search name, label, or number"
           value={store.filter}
           onChange={store.setFilter}
         />

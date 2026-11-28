@@ -106,29 +106,36 @@ class MessageDto {
 
   bool get isDeleted => status == 'DELETED';
 
-  factory MessageDto.fromJson(Map<String, dynamic> json) => MessageDto(
-        id: json['id'] as String,
-        conversationId: json['conversation_id'] as String,
-        senderUserId: json['sender_user_id'] as String,
-        senderMemberId: json['sender_member_id'] as String,
-        senderDeviceId: json['sender_device_id'] as String,
-        type: json['type'] as String,
-        sequence: (json['sequence'] as num).toInt(),
-        clientMessageId: json['client_message_id'] as String,
-        createdAt: DateTime.parse(json['created_at'] as String),
-        text: json['text'] as String?,
-        e2ee: json['e2ee'] != null
-            ? E2eeEnvelopeDto.fromJson(json['e2ee'] as Map<String, dynamic>)
-            : null,
-        replyToMessageId: json['reply_to_message_id'] as String?,
-        editedAt: json['edited_at'] != null
-            ? DateTime.parse(json['edited_at'] as String)
-            : null,
-        status: json['status'] as String?,
-        reactions: (json['reactions'] as List<dynamic>? ?? [])
-            .map((e) => MessageReactionDto.fromJson(e as Map<String, dynamic>))
-            .toList(),
-      );
+  factory MessageDto.fromJson(Map<String, dynamic> json) {
+    final deleted =
+        json['status'] == 'DELETED' || json['deleted_at'] != null;
+    final created = json['created_at'] as String? ?? json['deleted_at'] as String?;
+    return MessageDto(
+      id: json['id'] as String,
+      conversationId: json['conversation_id'] as String,
+      senderUserId: json['sender_user_id'] as String? ?? '',
+      senderMemberId: json['sender_member_id'] as String? ?? '',
+      senderDeviceId: json['sender_device_id'] as String? ?? '',
+      type: json['type'] as String? ?? (deleted ? 'DELETED' : 'TEXT'),
+      sequence: (json['sequence'] as num?)?.toInt() ?? 0,
+      clientMessageId: json['client_message_id'] as String? ?? json['id'] as String,
+      createdAt: created != null
+          ? DateTime.parse(created)
+          : DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      text: deleted ? null : json['text'] as String?,
+      e2ee: !deleted && json['e2ee'] != null
+          ? E2eeEnvelopeDto.fromJson(json['e2ee'] as Map<String, dynamic>)
+          : null,
+      replyToMessageId: json['reply_to_message_id'] as String?,
+      editedAt: json['edited_at'] != null
+          ? DateTime.parse(json['edited_at'] as String)
+          : null,
+      status: deleted ? 'DELETED' : json['status'] as String?,
+      reactions: (json['reactions'] as List<dynamic>? ?? [])
+          .map((e) => MessageReactionDto.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
 }
 
 class MessageReactionDto {

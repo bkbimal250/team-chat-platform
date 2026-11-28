@@ -36,7 +36,7 @@ class GatewayClient {
 
   Options idempotentPost({String? idempotencyKey}) => Options(
         headers: {
-          if (idempotencyKey != null) 'Idempotency-Key': idempotencyKey,
+          'Idempotency-Key': ?idempotencyKey,
         },
       );
 }

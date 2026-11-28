@@ -70,9 +70,17 @@ class Registry:
                 watchers = self.presence_watchers.get(identity_id)
                 if watchers:
                     watchers.discard(connection_id)
-            self.typing = {
-                k: v for k, v in self.typing.items() if k[2] != connection.principal.member_id
-            }
+            if not any(
+                other.principal.organization_id == connection.principal.organization_id
+                and other.principal.member_id == connection.principal.member_id
+                for other in self.connections.values()
+            ):
+                self.typing = {
+                    k: v
+                    for k, v in self.typing.items()
+                    if k[0] != connection.principal.organization_id
+                    or k[2] != connection.principal.member_id
+                }
             if self.metadata_registry:
                 await self.metadata_registry.remove(connection.id)
 
@@ -107,7 +115,9 @@ class Registry:
         connection.presence_watches.add(identity_id)
         self.presence_watchers.setdefault(identity_id, set()).add(connection.id)
 
-    async def broadcast_presence(self, identity_id: UUID, online: bool, authorize=None) -> None:
+    async def broadcast_presence(
+        self, identity_id: UUID, online: bool, authorize=None, last_seen=None
+    ) -> None:
         frame = {
             "version": 1,
             "type": "presence.updated.v1",
@@ -119,12 +129,15 @@ class Registry:
                 if authorize is None:
                     continue
                 try:
-                    await authorize(connection.principal, identity_id)
+                    allow_last_seen = await authorize(connection.principal, identity_id)
                 except ProtocolError:
                     connection.presence_watches.discard(identity_id)
                     self.presence_watchers.get(identity_id, set()).discard(connection_id)
                     continue
-                await self.enqueue(connection, frame)
+                payload = dict(frame["payload"])
+                if not online and allow_last_seen and last_seen is not None:
+                    payload["last_seen_at"] = await last_seen(identity_id)
+                await self.enqueue(connection, {**frame, "payload": payload})
 
     async def subscribe(self, connection: Connection, conversation_id: UUID):
         connection.subscriptions.add(conversation_id)

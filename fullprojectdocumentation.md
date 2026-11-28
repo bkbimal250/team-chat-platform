@@ -173,7 +173,7 @@ Rules encoded here:
 
 1. **Health endpoints** — gateway serves its own `/health/live` and `/health/ready`.
 2. **Platform service status** — `GET /api/v1/platform/services` requires a platform admin JWT (checks `platform.services.read` permission via identity), then probes live/ready of every upstream and reports `realtime_public_wss_url`.
-3. **Rate limiting** — Redis sliding-window limits: stricter bucket for `/api/v1/auth/**` (`RATE_LIMIT_AUTH_PER_MINUTE`), general bucket for the rest (`RATE_LIMIT_API_PER_MINUTE`). Falls back to in-memory store if Redis is unavailable.
+3. **Rate limiting** — Redis limits authentication endpoints (`/api/v1/auth/**`) by IP using `RATE_LIMIT_AUTH_PER_MINUTE`. The gateway does not apply a general quota to authenticated, unauthenticated, or chat API requests.
 4. **Body size guard** — requests larger than `max_request_bytes` → `413`.
 5. **Header allowlist** — forwards only: `accept`, `accept-language`, `authorization`, `content-type`, `idempotency-key`, `user-agent`, `x-correlation-id`, `x-request-id`. Injects/generates `x-correlation-id`, sets `x-forwarded-for` and `x-forwarded-proto`.
 6. **Retries** — GET/HEAD retried once per `upstream_idempotent_retries` with tiny backoff on timeouts/network errors.

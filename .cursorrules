@@ -1,0 +1,4 @@
+# .cursorrules
+- Stack: Python 3.12 (FastAPI/Django), Next.js 16 (Web), Flutter (Mobile), RabbitMQ, PostgreSQL.
+- Architecture: Microservices monorepo. Gateway routes via port 8008. Realtime service runs on port 8007 via WebSockets.
+- Guidelines: When writing API calls in Next.js or Flutter, match the gateway endpoints (`/api/v1/...`). Ensure outbox patterns and event contracts are respected.

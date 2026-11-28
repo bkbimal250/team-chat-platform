@@ -1,8 +1,7 @@
 import 'dart:convert';
 
-import 'package:libsignal/libsignal.dart';
-
 import '../../../services/api/e2ee/e2ee_api.dart';
+import '../../../services/api/errors/api_exception.dart';
 import '../../../services/api/models/e2ee_models.dart';
 import '../../../services/api/messaging/messaging_models.dart';
 import '../../../services/devices/signal_device_id.dart';
@@ -10,7 +9,6 @@ import '../exceptions/e2ee_exception.dart';
 import '../models/ciphertext_envelope.dart';
 import '../models/e2ee_protocol_address.dart';
 import '../models/local_device_crypto_handle.dart';
-import '../util/prekey_bundle_mapper.dart';
 import 'direct_session_service.dart';
 import 'e2ee_trust_guard.dart';
 import 'group_e2ee_service.dart';
@@ -22,11 +20,11 @@ class E2eeRecipientCoordinator {
     DirectSessionService? directSessions,
     GroupE2eeService? groupE2ee,
     E2eeTrustGuard? trustGuard,
-  })  : _e2eeApi = e2eeApi,
-        _signalIds = signalIds,
-        _direct = directSessions ?? DirectSessionService(),
-        _group = groupE2ee ?? GroupE2eeService(),
-        _trust = trustGuard ?? E2eeTrustGuard(signalIds: signalIds);
+  }) : _e2eeApi = e2eeApi,
+       _signalIds = signalIds,
+       _direct = directSessions ?? DirectSessionService(),
+       _group = groupE2ee ?? GroupE2eeService(),
+       _trust = trustGuard ?? E2eeTrustGuard(signalIds: signalIds);
 
   final E2eeApi _e2eeApi;
   final SignalDeviceIdRegistry _signalIds;
@@ -42,10 +40,21 @@ class E2eeRecipientCoordinator {
         identityId: target.identityId,
         deviceId: target.deviceId,
       );
-    } catch (_) {
+    } catch (error) {
+      final api = error is ApiException ? error : null;
+      if (api?.code == 'E2EE_NOT_CONFIGURED') {
+        throw E2eeSessionException(
+          'Device ${target.deviceId} has no published encryption keys. '
+          'The recipient must open GlobalChat to finish setup.',
+        );
+      }
+      if (api?.code == 'DEVICE_NOT_FOUND' || api?.code == 'DEVICE_REVOKED') {
+        throw E2eeSessionException(
+          'Device ${target.deviceId} is no longer active for encryption.',
+        );
+      }
       throw E2eeSessionException(
-        'Pre-keys missing or rotated for device ${target.deviceId}. '
-        'The recipient must open GlobalChat to refresh keys.',
+        'Could not load encryption keys for device ${target.deviceId}.',
       );
     }
   }
@@ -185,8 +194,7 @@ class E2eeRecipientCoordinator {
         env: env,
       );
       final bytes = base64Decode(env.ciphertextB64);
-      final senderSignalId =
-          await _signalIds.resolve(message.senderDeviceId);
+      final senderSignalId = await _signalIds.resolve(message.senderDeviceId);
       final sender = E2eeProtocolAddress(
         userIdentityId: message.senderUserId,
         deviceId: senderSignalId,
@@ -225,10 +233,7 @@ class E2eeRecipientCoordinator {
     return _direct.decrypt(
       local: local,
       remote: remote,
-      envelope: CiphertextEnvelope(
-        messageType: messageType,
-        ciphertext: bytes,
-      ),
+      envelope: CiphertextEnvelope(messageType: messageType, ciphertext: bytes),
     );
   }
 

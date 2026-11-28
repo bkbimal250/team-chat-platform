@@ -8,6 +8,7 @@ Run against a **staging** gateway + realtime deployment. Record pass/fail and co
 - [ ] Two test accounts (A and B), each with at least one registered device after **device setup**.
 - [ ] Flutter app built with correct `API_BASE_URL` and `REALTIME_WSS_URL`.
 - [ ] Optional third device or emulator for multi-device / linked-devices tests.
+- [ ] Device-only cases listed in `DEVICE-REQUIRED-TESTS.md` (E2EE, QR link, trust warning).
 
 ## Personal chats
 

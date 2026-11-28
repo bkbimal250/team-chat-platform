@@ -1,1 +1,1 @@
-enum ChatListFilter { all, unread, groups }
+enum ChatListFilter { all, unread, groups, archived }

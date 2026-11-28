@@ -36,21 +36,3 @@ class ListScreen extends StatelessWidget {
     ),
   );
 }
-
-class QrScreen extends StatelessWidget {
-  const QrScreen({super.key});
-  @override
-  Widget build(BuildContext c) => Scaffold(
-    appBar: AppBar(title: const Text('Link a device')),
-    body: const Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.qr_code_scanner, size: 96),
-          SizedBox(height: 16),
-          Text('Scan a GlobalChat QR code'),
-        ],
-      ),
-    ),
-  );
-}

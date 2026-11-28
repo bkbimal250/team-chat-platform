@@ -6,6 +6,8 @@ import { deviceInput } from "@/lib/auth/device";
 import { saveSession } from "@/lib/auth/session";
 import type { Tokens } from "@/features/devices/api";
 import { QRLogin } from "./qr-login";
+import { PhoneOtpPanel } from "./phone-otp-panel";
+import { authErrorMessage } from "./security";
 
 export function PasswordLogin({
   onAuthenticated,
@@ -17,7 +19,7 @@ export function PasswordLogin({
     [error, setError] = useState("");
   const [busy, setBusy] = useState(false),
     [show, setShow] = useState(false),
-    [qr, setQr] = useState(false);
+    [method, setMethod] = useState<"password" | "phone" | "qr">("password");
   const pending = useRef(false);
   const success = (tokens: Tokens) => {
     saveSession(tokens);
@@ -27,6 +29,11 @@ export function PasswordLogin({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (pending.current) return;
+    const trimmed = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      setError("Enter a valid email address.");
+      return;
+    }
     pending.current = true;
     setBusy(true);
     setError("");
@@ -35,14 +42,14 @@ export function PasswordLogin({
         await apiRequest<Tokens>("/api/v1/auth/login", {
           method: "POST",
           body: JSON.stringify({
-            email: email.trim(),
+            email: trimmed,
             password,
             device: deviceInput(),
           }),
         }),
       );
     } catch (issue) {
-      setError(issue instanceof Error ? issue.message : "Unable to sign in.");
+      setError(authErrorMessage(issue, "Unable to sign in."));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -55,13 +62,21 @@ export function PasswordLogin({
         <h1 className="mt-5 text-3xl font-semibold">
           Sign in to your workspace
         </h1>
-        {qr ? (
-          <QRLogin onCancel={() => setQr(false)} onSuccess={success} />
+        {method === "qr" ? (
+          <QRLogin onCancel={() => setMethod("password")} onSuccess={success} />
+        ) : method === "phone" ? (
+          <div className="mt-6">
+            <PhoneOtpPanel
+              onSuccess={success}
+              onBack={() => setMethod("password")}
+            />
+          </div>
         ) : (
           <form onSubmit={submit} className="mt-6 space-y-4">
             <label className="block">
               Email
               <input
+                name="email"
                 type="email"
                 autoComplete="email"
                 required
@@ -74,6 +89,7 @@ export function PasswordLogin({
             <label className="block">
               Password
               <input
+                name="password"
                 type={show ? "text" : "password"}
                 autoComplete="current-password"
                 required
@@ -110,12 +126,23 @@ export function PasswordLogin({
             </button>
           </form>
         )}
+        {method !== "qr" && (
+          <button
+            type="button"
+            onClick={() =>
+              setMethod(method === "phone" ? "password" : "phone")
+            }
+            className="mt-5 text-sm underline"
+          >
+            {method === "phone" ? "Sign in with email" : "Sign in with phone"}
+          </button>
+        )}
         <button
           type="button"
-          onClick={() => setQr(!qr)}
-          className="mt-5 text-sm underline"
+          onClick={() => setMethod(method === "qr" ? "password" : "qr")}
+          className="mt-3 block text-sm underline"
         >
-          {qr ? "Sign in with email" : "Link with QR"}
+          {method === "qr" ? "Sign in with email" : "Link with QR"}
         </button>
         <p className="mt-4">
           <Link
@@ -126,7 +153,7 @@ export function PasswordLogin({
           </Link>
         </p>
         <p className="mt-4 text-xs text-aurora-muted">
-          Access requires a workspace invitation.
+          Access requires a workspace invitation or an existing account.
         </p>
       </section>
     </main>

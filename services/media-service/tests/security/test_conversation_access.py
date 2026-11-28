@@ -26,6 +26,7 @@ async def test_production_authorization_uses_real_conversation_membership(monkey
             "organization_id": None,
             "member_id": str(p.member_id),
             "user_id": str(p.user_id),
+            "e2ee_required": False,
         }
     ).encode()
     opener = Mock()
@@ -113,7 +114,9 @@ async def test_only_uploader_can_mutate_but_participants_can_download(personal):
     service.media[record.id] = record
     service.references.add((record.id, str(uuid4()), cid))
     record.reference_count = 1
-    peer = Principal(owner.organization_id, peer.user_id, peer.member_id, peer.device_id, frozenset({cid}))
+    peer = Principal(
+        owner.organization_id, peer.user_id, peer.member_id, peer.device_id, frozenset({cid})
+    )
     assert await service._get_media(peer, record.id) == record
     with pytest.raises(HTTPException):
         await service._owned(peer, record.id)

@@ -8,6 +8,7 @@ import '../../../security/e2ee/services/attachment_crypto_service.dart';
 import '../../../security/e2ee/services/device_identity_service.dart';
 import '../../../security/e2ee/services/e2ee_recipient_coordinator.dart';
 import '../../../security/e2ee/services/e2ee_trust_guard.dart';
+import '../../../security/e2ee/util/device_filter.dart';
 import '../../../security/e2ee/util/e2ee_message_codec.dart';
 import '../../../services/api/conversations/conversations_api.dart';
 import '../../../services/api/e2ee/e2ee_api.dart';
@@ -44,23 +45,24 @@ class EncryptedMessagingService {
     MediaApi? mediaApi,
     E2eeRecipientCoordinator? coordinator,
     E2eeTrustGuard? trustGuard,
-  })  : _messaging = messaging,
-        _conversations = conversations,
-        _e2eeApi = e2eeApi,
-        _sessionStorage = sessionStorage,
-        _deviceIdentity = deviceIdentity,
-        _signalIds = signalIds,
-        _backendDeviceId = '',
-        _trust = trustGuard ?? E2eeTrustGuard(signalIds: signalIds),
-        _coordinator = coordinator ??
-            E2eeRecipientCoordinator(
-              e2eeApi: e2eeApi,
-              signalIds: signalIds,
-              trustGuard: trustGuard,
-            ),
-        _mediaUpload = mediaApi != null
-            ? EncryptedMediaUpload(mediaApi: mediaApi)
-            : null;
+  }) : _messaging = messaging,
+       _conversations = conversations,
+       _e2eeApi = e2eeApi,
+       _sessionStorage = sessionStorage,
+       _deviceIdentity = deviceIdentity,
+       _signalIds = signalIds,
+       _backendDeviceId = '',
+       _trust = trustGuard ?? E2eeTrustGuard(signalIds: signalIds),
+       _coordinator =
+           coordinator ??
+           E2eeRecipientCoordinator(
+             e2eeApi: e2eeApi,
+             signalIds: signalIds,
+             trustGuard: trustGuard,
+           ),
+       _mediaUpload = mediaApi != null
+           ? EncryptedMediaUpload(mediaApi: mediaApi)
+           : null;
 
   final MessagingApi _messaging;
   final ConversationsApi _conversations;
@@ -93,18 +95,24 @@ class EncryptedMessagingService {
   ) async {
     final members = await _conversations.listMembers(conversationId);
     final targets = <({String identityId, String deviceId})>[];
-    for (final member in members.where((m) => m.status == 'ACTIVE')) {
+    for (final member in members.where((m) => isActiveE2eeDevice(m.status))) {
       final identity = member.userId ?? member.memberId;
       final devices = await _e2eeApi.listUserDevices(identity);
-      for (final device in devices.where((d) => d.status == 'ACTIVE')) {
-        targets.add((identityId: identity, deviceId: device.deviceId));
-      }
+      targets.addAll(
+        encryptableTargetsForIdentity(identityId: identity, devices: devices),
+      );
     }
     if (!isGroup) {
       final selfDevices = await _e2eeApi.listUserDevices(selfIdentityId);
-      for (final device in selfDevices.where((d) => d.status == 'ACTIVE')) {
-        targets.add((identityId: selfIdentityId, deviceId: device.deviceId));
-      }
+      targets.addAll(
+        encryptableTargetsForIdentity(
+          identityId: selfIdentityId,
+          devices: selfDevices,
+        ),
+      );
+    }
+    if (!hasOtherPartyTargets(targets, selfIdentityId)) {
+      throw const E2eeSessionException(kE2eeRecipientKeysMissing);
     }
     return targets;
   }
@@ -193,6 +201,7 @@ class EncryptedMessagingService {
     return _messaging.sendE2ee(
       conversationId: conversationId,
       envelope: envelope,
+      mediaId: uploaded.mediaId,
       clientMessageId: clientMessageId ?? const Uuid().v4(),
     );
   }
@@ -204,8 +213,7 @@ class EncryptedMessagingService {
     required bool isGroup,
     required String plaintext,
   }) async {
-    final payload =
-        E2eeMessagePayload(body: plaintext, edited: true).encode();
+    final payload = E2eeMessagePayload(body: plaintext, edited: true).encode();
     final envelope = await _encryptPayload(
       conversationId: conversationId,
       identityId: identityId,
@@ -232,11 +240,7 @@ class EncryptedMessagingService {
       final payload = E2eeMessagePayload.decode(bytes);
       return DecryptResult(body: payload.body, payload: payload);
     } on E2eeUntrustedIdentityException catch (e) {
-      return DecryptResult(
-        body: '',
-        failed: true,
-        trustWarning: e.message,
-      );
+      return DecryptResult(body: '', failed: true, trustWarning: e.message);
     } catch (_) {
       return const DecryptResult(body: '', failed: true);
     }
@@ -281,7 +285,8 @@ class EncryptedMessagingService {
       required int messageType,
       required String ciphertextB64,
       String? targetDeviceId,
-    }) send,
+    })
+    send,
     required String conversationId,
     required E2eeEnvelopeDto envelope,
   }) {
@@ -305,7 +310,8 @@ class EncryptedMessagingService {
     required DecryptResult decrypted,
     MessageStatus status = MessageStatus.sent,
   }) {
-    final mine = dto.senderMemberId == (memberId ?? identityId) ||
+    final mine =
+        dto.senderMemberId == (memberId ?? identityId) ||
         dto.senderUserId == identityId;
     final reactions = _mapReactions(dto.reactions, memberId ?? identityId);
     MessageType type = MessageType.text;
@@ -324,8 +330,8 @@ class EncryptedMessagingService {
       text: dto.isDeleted
           ? null
           : decrypted.failed
-              ? null
-              : decrypted.body,
+          ? null
+          : decrypted.body,
       status: status,
       editedAt: dto.editedAt,
       sequence: dto.sequence,
@@ -336,6 +342,7 @@ class EncryptedMessagingService {
       reactions: reactions,
       senderUserId: dto.senderUserId,
       senderDeviceId: dto.senderDeviceId,
+      clientMessageId: dto.clientMessageId,
     );
   }
 
@@ -374,10 +381,13 @@ class EncryptedMessagingService {
     if (mediaId == null || nonce == null || fileKey == null) return null;
     final url = await mediaApi.downloadUrl(mediaId);
     final cipher = await mediaApi.fetchBytes(url);
-    final plain = AttachmentCryptoService().decryptBytes(
+    final plain = await AttachmentCryptoService().decryptBytes(
       fileKey: fileKey,
       nonce: nonce,
       ciphertext: cipher,
+      algorithm: mediaMeta['algorithm'] as String?,
+      plaintextSize: (mediaMeta['size_bytes'] as num?)?.toInt(),
+      encryptedChunkSize: (mediaMeta['chunk_size'] as num?)?.toInt(),
     );
     return Uint8List.fromList(plain);
   }

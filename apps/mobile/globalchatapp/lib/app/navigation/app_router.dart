@@ -1,4 +1,6 @@
 import '../../features/settings/presentation/user_settings_screen.dart';
+import '../../features/settings/presentation/account_screen.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,6 +12,7 @@ import '../../features/auth/presentation/device_setup_screen.dart';
 import '../../features/auth/presentation/forgot_password_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/otp_login_screen.dart';
+import '../../features/auth/presentation/qr_login_screen.dart';
 import '../../features/auth/presentation/register_screen.dart';
 import '../../features/auth/presentation/reset_password_screen.dart';
 import '../../features/auth/presentation/session_expired_screen.dart';
@@ -22,9 +25,11 @@ import '../../features/groups/presentation/group_info_screen.dart';
 import '../../features/groups/presentation/new_group_screen.dart';
 import '../../features/notifications/presentation/updates_tab_screen.dart';
 import '../../features/settings/presentation/linked_devices_screen.dart';
+import '../../features/settings/presentation/qr_link_scan_screen.dart';
+import '../../features/settings/presentation/appearance_screen.dart';
+import '../../features/settings/presentation/notification_settings_screen.dart';
 import '../../features/settings/presentation/settings_tab_screen.dart';
 import '../../features/search/presentation/search_screen.dart';
-import '../../features/utility_screens.dart';
 import '../../features/workspace/presentation/workspace_tab_screen.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
@@ -34,6 +39,7 @@ const _authRoutes = {
   '/login',
   '/register',
   '/otp-login',
+  '/qr-login',
   '/forgot-password',
   '/reset-password',
   '/session-expired',
@@ -47,7 +53,8 @@ final goRouterProvider = Provider<GoRouter>((ref) {
     initialLocation: '/splash',
     refreshListenable: refresh,
     redirect: (context, state) {
-      final auth = ProviderScope.containerOf(context).read(authControllerProvider);
+      final auth = ProviderScope.containerOf(context)
+          .read(authControllerProvider);
       final loc = state.matchedLocation;
 
       if (loc == '/splash') return null;
@@ -70,6 +77,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           if (_authRoutes.contains(loc)) return '/device-setup';
           if (loc.startsWith('/home')) return '/device-setup';
         } else {
+          if (loc == '/forgot-password') return null;
           if (_authRoutes.contains(loc) || loc == '/device-setup') {
             return '/home/chats';
           }
@@ -107,9 +115,8 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/reset-password',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, s) => ResetPasswordScreen(
-          initialToken: s.extra as String?,
-        ),
+        builder: (_, s) =>
+            ResetPasswordScreen(initialToken: s.extra as String?),
       ),
       GoRoute(
         path: '/session-expired',
@@ -168,16 +175,12 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           ),
         ],
       ),
-      GoRoute(
-        path: '/chats',
-        redirect: (_, _) => '/home/chats',
-      ),
+      GoRoute(path: '/chats', redirect: (_, _) => '/home/chats'),
       GoRoute(
         path: '/chat/:id',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, s) => ConversationChatScreen(
-          conversationId: s.pathParameters['id']!,
-        ),
+        builder: (_, s) =>
+            ConversationChatScreen(conversationId: s.pathParameters['id']!),
       ),
       GoRoute(
         path: '/new-chat',
@@ -191,11 +194,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/group/:id/info',
-        parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, s) => ListScreen(
-          title: s.pathParameters['id']!,
-          items: const [],
-        ),
+        redirect: (_, s) => '/chat/${s.pathParameters['id']}/group-info',
       ),
       GoRoute(
         path: '/search',
@@ -208,9 +207,11 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         builder: (_, _) => const UserSettingsScreen(),
       ),
       GoRoute(
-        path: '/settings',
-        redirect: (_, _) => '/home/settings',
+        path: '/account',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, _) => const AccountScreen(),
       ),
+      GoRoute(path: '/settings', redirect: (_, _) => '/home/settings'),
       GoRoute(
         path: '/privacy',
         parentNavigatorKey: _rootNavigatorKey,
@@ -219,8 +220,12 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/notifications',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, _) =>
-            const ListScreen(title: 'Notifications', items: []),
+        builder: (_, _) => const NotificationSettingsScreen(),
+      ),
+      GoRoute(
+        path: '/appearance',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, _) => const AppearanceScreen(),
       ),
       GoRoute(
         path: '/devices',
@@ -230,14 +235,18 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/qr-login',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, _) => const QrScreen(),
+        builder: (_, _) => const QrLoginScreen(),
+      ),
+      GoRoute(
+        path: '/qr-scan',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, _) => const QrLinkScanScreen(),
       ),
       GoRoute(
         path: '/chat/:id/group-info',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, s) => GroupInfoScreen(
-          conversationId: s.pathParameters['id']!,
-        ),
+        builder: (_, s) =>
+            GroupInfoScreen(conversationId: s.pathParameters['id']!),
       ),
     ],
   );

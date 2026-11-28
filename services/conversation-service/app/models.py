@@ -73,12 +73,16 @@ class Conversation(Base):
     avatar_media_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_by_member_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     status: Mapped[CStatus] = mapped_column(String(20), default=CStatus.ACTIVE)
+    e2ee_required: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    disappear_after_seconds: Mapped[int | None] = mapped_column(nullable=True)
 
 
 class ConversationMember(Base):

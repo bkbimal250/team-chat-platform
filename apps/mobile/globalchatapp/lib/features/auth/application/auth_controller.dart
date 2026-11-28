@@ -1,8 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../security/e2ee/repositories/e2ee_keys_repository.dart';
-import '../../../security/e2ee/repositories/e2ee_keys_repository.dart';
 import '../../../services/api/errors/api_exception.dart';
 import '../../../services/api/providers/api_providers.dart';
 import '../../../services/auth/auth_repository.dart';
@@ -17,12 +15,13 @@ final authRepositoryProvider = Provider(
   ),
 );
 
-final deviceCryptoBootstrapProvider = Provider((ref) => DeviceCryptoBootstrap(
-      e2eeApi: ref.watch(e2eeApiProvider),
-    ));
+final deviceCryptoBootstrapProvider = Provider(
+  (ref) => DeviceCryptoBootstrap(e2eeApi: ref.watch(e2eeApiProvider)),
+);
 
-final authControllerProvider =
-    NotifierProvider<AuthController, AuthState>(AuthController.new);
+final authControllerProvider = NotifierProvider<AuthController, AuthState>(
+  AuthController.new,
+);
 
 /// Notifies [GoRouter] when auth changes.
 final authRouterRefreshProvider = Provider<AuthRouterRefresh>((ref) {
@@ -45,27 +44,45 @@ class AuthController extends Notifier<AuthState> {
       ref.read(deviceCryptoBootstrapProvider);
 
   Future<void> restoreFromStorage() async {
-    state = state.copyWith(
-      status: AuthStatus.authenticating,
-      clearError: true,
-    );
+    state = state.copyWith(status: AuthStatus.authenticating, clearError: true);
     try {
       final me = await _auth.restoreSession();
       if (me == null) {
         state = const AuthState(status: AuthStatus.unauthenticated);
         return;
       }
-      final crypto = await _auth.readCryptoSnapshot();
       state = AuthState(
         status: AuthStatus.authenticated,
         user: me,
-        cryptoStatus: _mapCrypto(crypto),
-        cryptoMessage: crypto == DeviceCryptoStatusSnapshot.blockedNoBackend
-            ? GatewayE2eeKeysRepository.notConfiguredMessage
-            : null,
+        cryptoStatus: DeviceCryptoStatus.bootstrapping,
       );
-      if (state.canUseMessaging) {
-        await ref.read(realtimeClientProvider).connect();
+      try {
+        final result = await _bootstrap.ensurePublishedOnServer(
+          identityId: me.identityId,
+          backendDeviceId: me.deviceId,
+        );
+        if (result.canEnterApp) {
+          state = state.copyWith(
+            cryptoStatus: DeviceCryptoStatus.ready,
+            cryptoMessage: null,
+          );
+          await ref.read(realtimeClientProvider).connect();
+        } else if (result.blockedOnBackend) {
+          state = state.copyWith(
+            cryptoStatus: DeviceCryptoStatus.blockedNoBackend,
+            cryptoMessage: result.publishResult.message,
+          );
+        } else {
+          state = state.copyWith(
+            cryptoStatus: DeviceCryptoStatus.needsBootstrap,
+            cryptoMessage: result.publishResult.message,
+          );
+        }
+      } catch (_) {
+        state = state.copyWith(
+          cryptoStatus: DeviceCryptoStatus.needsBootstrap,
+          cryptoMessage: 'Could not verify encryption keys for this device. Continue setup.',
+        );
       }
     } on ApiException catch (e) {
       state = AuthState(
@@ -75,48 +92,48 @@ class AuthController extends Notifier<AuthState> {
     }
   }
 
-  DeviceCryptoStatus _mapCrypto(DeviceCryptoStatusSnapshot snap) {
-    switch (snap) {
-      case DeviceCryptoStatusSnapshot.ready:
-        return DeviceCryptoStatus.ready;
-      case DeviceCryptoStatusSnapshot.blockedNoBackend:
-        return DeviceCryptoStatus.blockedNoBackend;
-      case DeviceCryptoStatusSnapshot.needsBootstrap:
-        return DeviceCryptoStatus.needsBootstrap;
-    }
-  }
-
-  Future<bool> login(String email, String password) =>
-      _authenticate(() => _auth.loginWithPassword(email: email, password: password));
+  Future<bool> login(String email, String password) => _authenticate(
+    () => _auth.loginWithPassword(email: email, password: password),
+  );
 
   Future<bool> registerPersonal({
     required String displayName,
     required String email,
     required String phone,
     required String password,
-  }) =>
-      _authenticate(
-        () => _auth.registerPersonal(
-          displayName: displayName,
-          email: email,
-          phone: phone,
-          password: password,
-        ),
-      );
+  }) => _authenticate(
+    () => _auth.registerPersonal(
+      displayName: displayName,
+      email: email,
+      phone: phone,
+      password: password,
+    ),
+  );
 
-  Future<bool> verifyOtp({
-    required String challengeId,
-    required String code,
-  }) =>
+  Future<bool> verifyOtp({required String challengeId, required String code}) =>
       _authenticate(
         () => _auth.verifyOtp(challengeId: challengeId, code: code),
       );
 
+  Future<bool> verifyCompanyRegistration({
+    required String registrationId,
+    required String otp,
+  }) => _authenticate(
+    () => _auth.verifyCompanyRegistration(
+      registrationId: registrationId,
+      otp: otp,
+    ),
+  );
+
+  Future<bool> consumeQrLogin({
+    required String challengeId,
+    required String secret,
+  }) => _authenticate(
+    () => _auth.consumeQrChallenge(challengeId: challengeId, secret: secret),
+  );
+
   Future<bool> _authenticate(Future<dynamic> Function() action) async {
-    state = state.copyWith(
-      status: AuthStatus.authenticating,
-      clearError: true,
-    );
+    state = state.copyWith(status: AuthStatus.authenticating, clearError: true);
     try {
       final me = await action();
       state = AuthState(
@@ -169,8 +186,8 @@ class AuthController extends Notifier<AuthState> {
       final message = detail.contains('E2eeStorageException')
           ? 'Secure storage failed on this device. Try wiping app data or use a physical device.'
           : detail.contains('E2eeNotInitializedException')
-              ? 'Encryption library did not start. Restart the app.'
-              : 'Could not initialize secure messaging on this device.';
+          ? 'Encryption library did not start. Restart the app.'
+          : 'Could not initialize secure messaging on this device.';
       state = state.copyWith(
         cryptoStatus: DeviceCryptoStatus.failed,
         cryptoMessage: message,
@@ -220,11 +237,13 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> logout() async {
+    await ref.read(realtimeClientProvider).disconnect();
     await _auth.logout();
     state = const AuthState(status: AuthStatus.unauthenticated);
   }
 
   void markSessionExpired() {
+    ref.read(realtimeClientProvider).disconnect();
     state = const AuthState(status: AuthStatus.sessionExpired);
   }
 

@@ -27,6 +27,9 @@ class Db:
     async def scalar(self, _):
         return self.value
 
+    async def get(self, _model, _key):
+        return SimpleNamespace(e2ee_required=False)
+
     async def scalars(self, _):
         return SimpleNamespace(all=lambda: [])
 
@@ -116,3 +119,46 @@ async def test_removed_sender_cannot_edit_or_delete(monkeypatch):
         await edit(m.id, EditMessage(text="x"), request(), p, Db(m))
     with pytest.raises(DomainError, match="Conversation access"):
         await delete(m.id, request(), p, Db(m))
+
+
+@pytest.mark.asyncio
+async def test_delete_for_me_does_not_delete_other_participants_content(monkeypatch):
+    async def allow(*_):
+        return None
+
+    monkeypatch.setattr(main, "authorize", allow)
+    owner = Principal(uuid4(), uuid4(), uuid4(), uuid4())
+    viewer = Principal(uuid4(), uuid4(), uuid4(), owner.organization_id)
+    m = message(owner)
+    db = Db(m)
+    statements = []
+
+    async def execute(statement):
+        statements.append(statement)
+
+    db.execute = execute
+    first = await delete(m.id, request(), viewer, db, scope="me")
+    again = await delete(m.id, request(), viewer, db, scope="me")
+    assert first == again
+    assert first["hidden_for_me"] and first["sequence"] == 7
+    assert not {"text", "e2ee", "attachment"}.intersection(first)
+    assert m.text == "old" and m.status == "ACTIVE" and m.deleted_at is None
+    assert not db.added  # No global deletion/media cleanup event.
+    assert len(statements) == 2
+    assert "ON CONFLICT" in str(statements[0])
+    assert statements[0].compile().params["user_id"] == viewer.user_id
+
+
+@pytest.mark.asyncio
+async def test_delete_for_me_still_requires_conversation_access(monkeypatch):
+    from app.core import DomainError
+
+    async def denied(*_):
+        raise DomainError("CONVERSATION_FORBIDDEN", "Forbidden", 403)
+
+    monkeypatch.setattr(main, "authorize", denied)
+    p = Principal(uuid4(), uuid4(), uuid4(), uuid4())
+    m = message(p)
+    with pytest.raises(DomainError):
+        await delete(m.id, request(), p, Db(m), scope="me")
+    assert m.text == "old"

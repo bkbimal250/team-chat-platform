@@ -1,7 +1,10 @@
 export function deviceInput() {
   let id = localStorage.getItem("globalchat.installation");
   if (!id) {
-    id = `web-${crypto.randomUUID()}`;
+    // Older workspace sign-ins used a second key. Reuse it to retain the
+    // server device UUID (and its encrypted history) on this browser.
+    id = localStorage.getItem("globalchat.workspace.installation") ??
+      `web-${crypto.randomUUID()}`;
     localStorage.setItem("globalchat.installation", id);
   }
   return {

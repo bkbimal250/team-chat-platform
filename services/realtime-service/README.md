@@ -9,6 +9,13 @@ WebSocket gateway for live message, typing, and presence updates. Consumes Messa
 
 Missed messages are **not** stored here. Clients reconnect, resubscribe, and backfill from Messaging history. Queue overflow emits `connection.resync_required.v1`.
 
+Clients establish the WebSocket without credentials in the URL, then send a
+`connection.authenticate.v1` frame containing the access token as their first
+message. The service registers the connection and emits `connection.ready.v1`
+only after JWT validation and the fail-closed production session-revocation
+check. Authentication rejection uses close code `4401`, a revoked session uses
+`4403`, and an unavailable revocation check uses `1013`.
+
 ## Processes
 
 See [docs/OPERATIONS.md](docs/OPERATIONS.md).

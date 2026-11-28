@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { AuthProvider as WorkspaceProvider } from "@/workspace/features/auth/auth-provider";
 import { hasSession, clearSession } from "@/lib/auth/session";
-import { Conversation } from "@/features/chat/api";
 import { Login } from "@/features/auth/login";
 import { DesktopApp } from "./layout/desktop-app";
 import type { AppSection } from "./navigation/app-nav-config";
+import { useE2eeBootstrap } from "@/features/e2ee/use-e2ee-bootstrap";
 
 export function GlobalChatApp({
   initialSection = "chats",
@@ -17,7 +17,7 @@ export function GlobalChatApp({
 }) {
   const [authenticated, setAuthenticated] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [requested, setRequested] = useState<Conversation | null>(null);
+  useE2eeBootstrap(authenticated);
   useEffect(() => {
     const timer = setTimeout(() => {
       setAuthenticated(hasSession());
@@ -27,7 +27,6 @@ export function GlobalChatApp({
   }, []);
   const signOut = useCallback(() => {
     clearSession();
-    setRequested(null);
     setAuthenticated(false);
   }, []);
   const signIn = useCallback(() => setAuthenticated(true), []);
@@ -48,7 +47,6 @@ export function GlobalChatApp({
     <WorkspaceProvider>
       <DesktopApp
         onSignedOut={signOut}
-        requested={requested}
         initialSection={initialSection}
         initialSettingsPage={initialSettingsPage}
       />

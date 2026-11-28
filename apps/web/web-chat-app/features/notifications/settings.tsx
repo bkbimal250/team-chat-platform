@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Bell, Eye } from "lucide-react";
+import { Bell, Eye, MessageCircle, Users, Volume2, Vibrate } from "lucide-react";
 import { notify } from "@/components/ui/toast";
 import { apiRequest } from "@/lib/api/client";
 import { AlertBanner } from "@/components/ui/alert-banner";
@@ -12,11 +12,16 @@ import { ActionBar } from "@/components/content/action-bar";
 import { Section } from "@/components/content/section";
 import { SettingRow } from "@/components/content/setting-row";
 import { previewModeLabel } from "@/components/content/labels";
-
-type Preferences = { push_enabled: boolean; preview: string };
+import {
+  normalizePreferences,
+  preferencesPatchBody,
+  type NotificationPreferences,
+} from "./preferences-model";
 
 export function NotificationSettings({ token }: { token: string }) {
-  const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const [preferences, setPreferences] = useState<NotificationPreferences | null>(
+    null,
+  );
   const [baseline, setBaseline] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -33,11 +38,16 @@ export function NotificationSettings({ token }: { token: string }) {
       0,
     );
     let active = true;
-    apiRequest<Preferences>("/api/v1/notifications/preferences", {}, token)
+    apiRequest<Record<string, unknown>>(
+      "/api/v1/notifications/preferences",
+      {},
+      token,
+    )
       .then((row) => {
         if (active) {
-          setPreferences(row);
-          setBaseline(JSON.stringify(row));
+          const normalized = normalizePreferences(row);
+          setPreferences(normalized);
+          setBaseline(JSON.stringify(normalized));
         }
       })
       .catch(() => {
@@ -68,19 +78,17 @@ export function NotificationSettings({ token }: { token: string }) {
     setSaved(false);
     setError("");
     try {
-      const row = await apiRequest<Preferences>(
+      const row = await apiRequest<Record<string, unknown>>(
         "/api/v1/notifications/preferences",
         {
           method: "PATCH",
-          body: JSON.stringify({
-            push_enabled: preferences.push_enabled,
-            notification_preview: preferences.preview,
-          }),
+          body: JSON.stringify(preferencesPatchBody(preferences)),
         },
         token,
       );
-      setPreferences(row);
-      setBaseline(JSON.stringify(row));
+      const normalized = normalizePreferences(row);
+      setPreferences(normalized);
+      setBaseline(JSON.stringify(normalized));
       setSaved(true);
       notify("Settings saved.");
     } catch {
@@ -90,11 +98,17 @@ export function NotificationSettings({ token }: { token: string }) {
     }
   }
 
+  function update(patch: Partial<NotificationPreferences>) {
+    if (!preferences) return;
+    setSaved(false);
+    setPreferences({ ...preferences, ...patch });
+  }
+
   return (
     <DetailScaffold
       width="narrow"
       title="Notifications"
-      subtitle="Push alerts and how much message content to show."
+      subtitle="Message alerts, groups, sounds, and preview privacy."
     >
       <Section title="This browser">
         <SettingRow
@@ -118,7 +132,8 @@ export function NotificationSettings({ token }: { token: string }) {
           }
         />
         <p className="px-4 pb-3 text-xs text-aurora-muted">
-          Delivery also depends on your workspace push configuration.
+          Per-chat mute is in the chat profile drawer. Workspace delivery still depends on
+          your organization push configuration.
         </p>
       </Section>
       {error && (
@@ -137,7 +152,9 @@ export function NotificationSettings({ token }: { token: string }) {
         </div>
       )}
       {!preferences ? (
-        <p role="status" className="animate-pulse text-sm text-aurora-muted">Loading preferences…</p>
+        <p role="status" className="animate-pulse text-sm text-aurora-muted">
+          Loading preferences…
+        </p>
       ) : (
         <form
           onSubmit={(e) => {
@@ -145,38 +162,93 @@ export function NotificationSettings({ token }: { token: string }) {
             void save();
           }}
         >
-          <Section title="Alerts">
+          <Section title="Message alerts">
             <SettingRow
               icon={Bell}
-              title="Message push notifications"
-              description="Receive push alerts for new messages when supported."
+              title="Push notifications"
+              description="Master switch for push alerts on this account."
               control={
                 <Switch
-                  label="Message push notifications"
+                  label="Push notifications"
                   checked={preferences.push_enabled}
-                  onChange={(v) => {
-                    setSaved(false);
-                    setPreferences({ ...preferences, push_enabled: v });
-                  }}
+                  onChange={(v) => update({ push_enabled: v })}
                 />
               }
             />
             <SettingRow
+              icon={MessageCircle}
+              title="Direct messages"
+              description="Alerts for one-to-one chats."
+              control={
+                <Switch
+                  label="Direct messages"
+                  checked={preferences.message_notifications}
+                  disabled={!preferences.push_enabled}
+                  onChange={(v) => update({ message_notifications: v })}
+                />
+              }
+            />
+            <SettingRow
+              icon={Users}
+              title="Group messages"
+              description="Alerts for group chats."
+              control={
+                <Switch
+                  label="Group messages"
+                  checked={preferences.group_notifications}
+                  disabled={!preferences.push_enabled}
+                  onChange={(v) => update({ group_notifications: v })}
+                />
+              }
+            />
+          </Section>
+          <Section title="Sounds">
+            <SettingRow
+              icon={Volume2}
+              title="Notification sounds"
+              description="Play a sound for push alerts when the OS allows it."
+              control={
+                <Switch
+                  label="Notification sounds"
+                  checked={preferences.sound_enabled}
+                  disabled={!preferences.push_enabled}
+                  onChange={(v) => update({ sound_enabled: v })}
+                />
+              }
+            />
+            <SettingRow
+              icon={Vibrate}
+              title="Vibration"
+              description="Available on mobile apps only."
+              control={
+                <Switch
+                  label="Vibration"
+                  checked={preferences.vibration_enabled}
+                  disabled
+                  onChange={() => {}}
+                />
+              }
+            />
+            <p className="px-4 pb-2 text-xs text-aurora-muted">
+              Custom tones per chat — coming soon.
+            </p>
+          </Section>
+          <Section title="Preview">
+            <SettingRow
               icon={Eye}
               title="Content visibility"
-              description="How much of a message appears in the notification banner."
+              description="How much of a message appears in banners and the Updates tab."
               control={
                 <select
                   aria-label="Content visibility"
                   className="min-w-[10rem] rounded-lg border border-aurora-border bg-aurora-background px-2.5 py-1.5 text-sm"
                   value={preferences.preview}
-                  onChange={(e) => {
-                    setSaved(false);
-                    setPreferences({ ...preferences, preview: e.target.value });
-                  }}
+                  onChange={(e) => update({ preview: e.target.value })}
                 >
                   {["FULL", "SENDER_ONLY", "NONE"].map((value) => (
-                    <option key={value} value={value}>{previewModeLabel(value)}</option>
+                    <option key={value} value={value}>
+                      {previewModeLabel(value)}
+                    </option>
                   ))}
                 </select>
               }
@@ -188,7 +260,9 @@ export function NotificationSettings({ token }: { token: string }) {
                 {busy ? "Saving…" : "Save preferences"}
               </Button>
               {saved && !dirty && (
-                <p role="status" className="text-sm text-aurora-muted">Preferences saved.</p>
+                <p role="status" className="text-sm text-aurora-muted">
+                  Preferences saved.
+                </p>
               )}
             </ActionBar>
           )}

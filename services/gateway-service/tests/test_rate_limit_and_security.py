@@ -30,11 +30,75 @@ async def test_auth_rate_limit_blocks_after_threshold():
         lambda request: httpx.Response(201, json={"ok": True})
     )
     app = create_app(settings, transport, rate_limit_store=store)
-    first = await request(app, "POST", "/api/v1/auth/login", json={"email": "a@b.test"})
-    second = await request(app, "POST", "/api/v1/auth/login", json={"email": "a@b.test"})
-    assert first.status_code == 201
-    assert second.status_code == 429
-    assert second.headers.get("retry-after")
+    for path in (
+        "/api/v1/auth/login",
+        "/api/v1/auth/otp/request",
+        "/api/v1/auth/registration/start",
+        "/api/v1/auth/password/forgot",
+        "/api/v1/auth/invitations/request",
+    ):
+        first = await request(app, "POST", path, json={})
+        second = await request(app, "POST", path, json={})
+        assert first.status_code == 201
+        assert second.status_code == 429
+        assert second.headers.get("retry-after")
+
+
+async def test_high_frequency_authenticated_chat_is_not_rate_limited():
+    settings = Settings(
+        organization_url="http://organization.test",
+        identity_url="http://identity.test",
+        user_url="http://user.test",
+        conversation_url="http://conversation.test",
+        messaging_url="http://messaging.test",
+        media_url="http://media.test",
+        notification_url="http://notification.test",
+        rate_limit_enabled=True,
+    )
+    store = MemoryRateLimitStore()
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(201, json={"ok": True})
+    )
+    app = create_app(settings, transport, rate_limit_store=store)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://api.michat.in"
+        ) as client:
+            for session in range(4):
+                headers = {"Authorization": f"Bearer session-{session}"}
+                for request_number in range(100):
+                    if request_number % 2:
+                        response = await client.post(
+                            "/api/v1/conversations/00000000-0000-0000-0000-000000000001/messages",
+                            headers=headers,
+                            json={"text": f"message-{request_number}"},
+                        )
+                    else:
+                        response = await client.get(
+                            "/api/v1/conversations/00000000-0000-0000-0000-000000000001/messages?limit=50",
+                            headers=headers,
+                        )
+                    assert response.status_code == 201
+
+
+async def test_unauthenticated_api_is_not_rate_limited():
+    settings = Settings(
+        organization_url="http://organization.test",
+        identity_url="http://identity.test",
+        user_url="http://user.test",
+        conversation_url="http://conversation.test",
+        messaging_url="http://messaging.test",
+        media_url="http://media.test",
+        notification_url="http://notification.test",
+        rate_limit_enabled=True,
+    )
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"ok": True})
+    )
+    app = create_app(settings, transport, rate_limit_store=MemoryRateLimitStore())
+    for _ in range(5):
+        response = await request(app, "GET", "/api/v1/users/me")
+        assert response.status_code == 200
 
 
 async def test_rate_limit_store_errors_fail_open():

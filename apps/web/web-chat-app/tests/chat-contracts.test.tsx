@@ -31,19 +31,21 @@ it("real chat UI renders server summaries, sends read receipts and displays typi
  saveSession({ access_token: `header.${btoa(JSON.stringify({ mid: "self", org: "company" }))}.signature`, refresh_token: null });
  const { unmount } = render(<GlobalChatApp/>);
  await screen.findByText("Server preview"); expect(screen.getByLabelText("2 unread messages")).toBeTruthy();
- fireEvent.click(screen.getByRole("button", { name: /Team.*Server preview/ })); await screen.findByText("Real history");
+ fireEvent.click(screen.getByRole("button", { name: /Team.*Server preview/ })); await screen.findAllByText("Real history");
  fireEvent.click(screen.getByRole("button", {name:"Search messages"}));
  fireEvent.change(screen.getByRole("searchbox", {name:"Search loaded messages"}), {target:{value:"no match"}});
- expect(screen.queryByText("Real history")).toBeNull();
+ expect(screen.getByText(/0 matches in loaded messages/)).toBeTruthy();
  fireEvent.keyDown(screen.getByRole("searchbox", {name:"Search loaded messages"}), {key:"Escape"});
- expect(screen.getByText("Real history")).toBeTruthy();
+ expect(screen.getAllByText("Real history").length).toBeGreaterThan(0);
  await waitFor(() => expect(read).toHaveBeenCalled()); expect(delivered).toHaveBeenCalled();
  await waitFor(() => expect(sockets.length).toBeGreaterThan(0)); const socket = sockets[sockets.length - 1];
- act(() => { socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ version: 1, type: "typing.updated.v1", payload: { conversation_id: "conversation", member_id: "peer", active: true, expires_at: new Date(Date.now() + 5000).toISOString() } }) })); });
- expect(screen.getByText("Someone is typing…")).toBeTruthy();
+ act(() => { const event = new MessageEvent("message", { data: JSON.stringify({ version: 1, type: "typing.updated.v1", payload: { conversation_id: "conversation", member_id: "peer", active: true, expires_at: new Date(Date.now() + 5000).toISOString() } }) }); socket.onmessage?.(event); socket.dispatchEvent(event); });
+ expect(screen.getAllByText("Someone is typing…").length).toBeGreaterThan(0);
+ expect(screen.getByText("typing…")).toBeTruthy();
  fireEvent.change(screen.getByPlaceholderText("Write a message"), { target: { value: "Hello" } }); expect(frames).toContainEqual({ version: 1, type: "typing.start", conversation_id: "conversation" });
- act(() => { socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ version: 1, type: "typing.updated.v1", payload: { conversation_id: "conversation", member_id: "peer", active: false } }) })); });
- expect(screen.queryByText("Someone is typing…")).toBeNull(); unmount(); clearSession(); vi.unstubAllGlobals();
+ act(() => { const event = new MessageEvent("message", { data: JSON.stringify({ version: 1, type: "typing.updated.v1", payload: { conversation_id: "conversation", member_id: "peer", active: false } }) }); socket.onmessage?.(event); socket.dispatchEvent(event); });
+ expect(screen.queryByText("Someone is typing…")).toBeNull();
+ expect(screen.queryByText("typing…")).toBeNull(); unmount(); clearSession(); vi.unstubAllGlobals();
 });
 
 it("gives zero-organization users a saved-contact path into personal chat", async () => {
@@ -72,8 +74,8 @@ it("gives zero-organization users a saved-contact path into personal chat", asyn
  });
  const { unmount } = render(<GlobalChatApp />);
  fireEvent.click(await screen.findByRole("button", { name: "New chat" }));
- await screen.findByText("No contacts yet");
- expect(screen.getByRole("button", {name:"Add contact"})).toBeTruthy();
+ await screen.findByText("No saved contacts");
+ expect(screen.getByRole("button", { name: "New contact" })).toBeTruthy();
  expect(screen.queryByRole("button", { name: /New conversation/ })).toBeNull();
  unmount();
  clearSession();

@@ -57,7 +57,7 @@ class HttpGroupRepository implements GroupRepository {
     return _contactsCache
         .where((c) => c.contactIdentityId != null)
         .where((c) => q.isEmpty || c.title.toLowerCase().contains(q))
-        .map((c) => GroupMember(c.id, c.title))
+        .map((c) => GroupMember(c.id, c.title, identityId: c.contactIdentityId))
         .toList();
   }
 

@@ -1,7 +1,7 @@
 # Realtime
 
 ```
-Mobile → REALTIME_WSS_URL?token=<access_token>
+Mobile → REALTIME_WSS_URL
 ```
 
 Implementation: `lib/services/realtime/realtime_client.dart`
@@ -9,7 +9,7 @@ Implementation: `lib/services/realtime/realtime_client.dart`
 ## Connect
 
 - URL from `AppConfig.realtimeWssUrl` (override with `--dart-define=REALTIME_WSS_URL=...`).
-- Pass the current bearer access token as query param `token` (never log the URL or token).
+- After opening the socket, send `connection.authenticate.v1` with the current bearer access token in the first WebSocket frame. Do not put access tokens in URLs.
 - On `connection.ready.v1`, resubscribe all conversation ids the client still cares about.
 
 ## Client → server (version 1)

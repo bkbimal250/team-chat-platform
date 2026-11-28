@@ -426,7 +426,25 @@ def start():
         raise RuntimeError(
             "Local APIs not ready: " + ", ".join(SERVICES[i] for i in sorted(remaining))
         )
+    _verify_gateway_routing()
     print("All nine local APIs ready")
+
+
+def _verify_gateway_routing() -> None:
+    """Ensure :8008 proxies to identity (401) rather than upstream 502."""
+    request = urllib.request.Request("http://127.0.0.1:8008/api/v1/auth/me")
+    try:
+        urllib.request.urlopen(request, timeout=8)
+    except urllib.error.HTTPError as error:
+        if error.code in {401, 403, 422}:
+            return
+        raise RuntimeError(
+            f"Gateway route check failed with HTTP {error.code} on /api/v1/auth/me"
+        ) from error
+    except (OSError, TimeoutError) as error:
+        raise RuntimeError(
+            "Gateway route check failed: cannot reach http://127.0.0.1:8008/api/v1/auth/me"
+        ) from error
 
 
 def tests():
@@ -499,15 +517,49 @@ def main():
     elif a == "stop":
         stop()
     elif a == "health":
+        failed: list[str] = []
         for i, s in enumerate(SERVICES):
+            port = 8000 + i
             for kind in ["live", "ready"]:
+                label = f"{s}:{port}/{kind}"
                 try:
                     r = urllib.request.urlopen(
-                        f"http://127.0.0.1:{8000 + i}/health/{kind}", timeout=5
+                        f"http://127.0.0.1:{port}/health/{kind}", timeout=5
                     )
-                    print(s, kind, r.status)
-                except (OSError, TimeoutError) as x:
-                    print(s, kind, type(x).__name__)
+                    print(label, r.status)
+                    if r.status != 200:
+                        failed.append(f"{label}={r.status}")
+                except urllib.error.HTTPError as error:
+                    print(label, error.code)
+                    failed.append(f"{label}={error.code}")
+                except (OSError, TimeoutError) as error:
+                    print(label, type(error).__name__)
+                    failed.append(label)
+        route = "gateway:8008/api/v1/auth/me"
+        try:
+            urllib.request.urlopen(
+                urllib.request.Request("http://127.0.0.1:8008/api/v1/auth/me"),
+                timeout=8,
+            )
+            print(route, 200)
+        except urllib.error.HTTPError as error:
+            print(route, error.code)
+            if error.code not in {401, 403, 422}:
+                failed.append(f"{route}={error.code}")
+        except (OSError, TimeoutError) as error:
+            print(route, type(error).__name__)
+            failed.append(route)
+        if failed:
+            print(
+                "\nUnhealthy: "
+                + ", ".join(failed)
+                + "\nManual fix (PowerShell, repo root):\n"
+                "  python scripts/local/dev.py infra\n"
+                "  python scripts/local/dev.py migrate\n"
+                "  python scripts/local/dev.py restart\n"
+                "Then: python scripts/local/dev.py health"
+            )
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":

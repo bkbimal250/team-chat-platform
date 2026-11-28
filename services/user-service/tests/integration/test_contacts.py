@@ -142,6 +142,7 @@ def test_contact_crud_private_labels_and_phone_replacement(monkeypatch):
             async with h.factory() as s:
                 assert await s.get(User, h.b) is not None
             assert (await h.client.get("/api/v1/contacts", headers=hdr)).json()["items"] == []
+            assert h.limiter.await_count == 2
 
     asyncio.run(run())
 

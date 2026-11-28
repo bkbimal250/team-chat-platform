@@ -105,6 +105,104 @@ class AuthRepository {
     }
   }
 
+  Future<({String registrationId, DateTime expiresAt, int resendAfter, String? developmentCode})>
+      startCompanyRegistration({
+    required String companyName,
+    required String ownerName,
+    required String email,
+    required String phone,
+  }) async {
+    try {
+      final body = await _api.startCompanyRegistration(
+        companyName: companyName,
+        ownerName: ownerName,
+        email: email.trim(),
+        phone: phone.trim(),
+      );
+      return (
+        registrationId: body['registration_id'] as String,
+        expiresAt: DateTime.parse(body['expires_at'] as String),
+        resendAfter: (body['resend_after'] as num?)?.toInt() ?? 60,
+        developmentCode: body['development_code'] as String?,
+      );
+    } on DioException catch (e) {
+      throw apiExceptionFromDio(e) ?? e;
+    }
+  }
+
+  Future<({String registrationId, DateTime expiresAt, int resendAfter, String? developmentCode})>
+      resendCompanyRegistration({required String registrationId}) async {
+    try {
+      final body = await _api.resendCompanyRegistration(
+        registrationId: registrationId,
+      );
+      return (
+        registrationId: body['registration_id'] as String,
+        expiresAt: DateTime.parse(body['expires_at'] as String),
+        resendAfter: (body['resend_after'] as num?)?.toInt() ?? 60,
+        developmentCode: body['development_code'] as String?,
+      );
+    } on DioException catch (e) {
+      throw apiExceptionFromDio(e) ?? e;
+    }
+  }
+
+  Future<MeResponseDto> verifyCompanyRegistration({
+    required String registrationId,
+    required String otp,
+  }) async {
+    final device = await deviceInput();
+    try {
+      final token = await _api.verifyCompanyRegistration(
+        registrationId: registrationId,
+        otp: otp,
+        device: device,
+      );
+      return await _persistTokenAndLoadProfile(token);
+    } on DioException catch (e) {
+      throw apiExceptionFromDio(e) ?? e;
+    }
+  }
+
+  Future<({String challengeId, String payload, DateTime expiresAt})>
+      createQrChallenge() async {
+    final device = await deviceInput();
+    try {
+      final body = await _api.createQrChallenge(device);
+      return (
+        challengeId: body['challenge_id'] as String,
+        payload: body['payload'] as String,
+        expiresAt: DateTime.parse(body['expires_at'] as String),
+      );
+    } on DioException catch (e) {
+      throw apiExceptionFromDio(e) ?? e;
+    }
+  }
+
+  Future<String> qrChallengeStatus(String challengeId) async {
+    try {
+      final body = await _api.qrChallengeStatus(challengeId);
+      return (body['status'] as String?) ?? 'PENDING';
+    } on DioException catch (e) {
+      throw apiExceptionFromDio(e) ?? e;
+    }
+  }
+
+  Future<MeResponseDto> consumeQrChallenge({
+    required String challengeId,
+    required String secret,
+  }) async {
+    try {
+      final token = await _api.consumeQrChallenge(
+        challengeId: challengeId,
+        secret: secret,
+      );
+      return await _persistTokenAndLoadProfile(token);
+    } on DioException catch (e) {
+      throw apiExceptionFromDio(e) ?? e;
+    }
+  }
+
   Future<MeResponseDto> verifyOtp({
     required String challengeId,
     required String code,

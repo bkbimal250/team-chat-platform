@@ -8,7 +8,7 @@ FlutterSecureStorage createAppSecureStorage() {
   if (!kIsWeb && Platform.isAndroid) {
     return const FlutterSecureStorage(
       aOptions: AndroidOptions(
-        encryptedSharedPreferences: true,
+        resetOnError: true,
       ),
     );
   }

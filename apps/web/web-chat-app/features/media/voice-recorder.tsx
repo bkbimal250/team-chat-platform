@@ -6,20 +6,40 @@ export function VoiceRecorder({
   onRecorded,
   disabled,
   onBusyChange,
+  compact = false,
 }: {
   onRecorded: (file: File) => void;
   disabled: boolean;
   onBusyChange?: (busy: boolean) => void;
+  compact?: boolean;
 }) {
   const [state, setState] = useState<"idle" | "permission" | "recording">(
     "idle",
   );
   const [error, setError] = useState("");
   const [seconds, setSeconds] = useState(0);
+  const container = useRef<HTMLDivElement>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const mounted = useRef(true);
   const discarded = useRef(false);
+  useEffect(() => {
+    if (!error) return;
+    const dismiss = () => setError("");
+    const outside = (event: PointerEvent) => {
+      if (!container.current?.contains(event.target as Node)) dismiss();
+    };
+    const timer = setTimeout(dismiss, 1000);
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("blur", dismiss);
+    document.addEventListener("visibilitychange", dismiss);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("blur", dismiss);
+      document.removeEventListener("visibilitychange", dismiss);
+    };
+  }, [error]);
   useEffect(() => { onBusyChange?.(state !== "idle"); }, [state, onBusyChange]);
   useEffect(() => {
     mounted.current = true;
@@ -107,7 +127,7 @@ export function VoiceRecorder({
     }
   }
   return (
-    <div>
+    <div ref={container} className="relative">
       {state === "recording" ? (
         <div className="flex items-center gap-2">
           <span role="status" className="text-sm text-red-600">
@@ -140,13 +160,17 @@ export function VoiceRecorder({
           label="Record voice note"
           disabled={disabled}
           onClick={() => void start()}
-          className="text-cyan-800"
+          className={
+            compact
+              ? "text-aurora-muted hover:text-aurora-text"
+              : "text-[var(--chat-accent)]"
+          }
         >
           <Mic className={iconSize} />
         </IconButton>
       )}
       {error && (
-        <p role="alert" className="text-sm text-rose-700">
+        <p role="alert" className="absolute bottom-full left-0 z-50 mb-3 w-64 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800 shadow-lg dark:border-rose-900 dark:bg-rose-950 dark:text-rose-100">
           {error}
         </p>
       )}

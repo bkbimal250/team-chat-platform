@@ -1,17 +1,12 @@
 @import "tailwindcss";
-
-:root {
-  --background: #f3fafb;
-  --foreground: #102a43;
-}
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 * {
   box-sizing: border-box;
 }
 body {
   min-height: 100vh;
   margin: 0;
-  background: var(--background);
-  color: var(--foreground);
   font-family: var(--font-geist), Arial, sans-serif;
 }
 button,
@@ -45,14 +40,14 @@ button:disabled {
 
 /* Aurora Workspace: identical semantic tokens in both applications. */
 :root {
-  --background: #F7F8FC; --foreground: #172033;
+  --background: oklch(1 0 0); --foreground: oklch(0.145 0 0);
   --aurora-surface: #FFFFFF; --aurora-surface-alt: #F1F3F9;
   --aurora-primary: #635BFF; --aurora-primary-dark: #4F46E5;
   --aurora-secondary: #8B5CF6; --aurora-muted: #667085;
   --aurora-border: #E7EAF2; --aurora-sidebar: #171A3A;
   --aurora-sidebar-alt: #24205A; --aurora-info: #3B82F6;
   --aurora-success: #10B981; --aurora-warning: #F59E0B;
-  --aurora-danger: #F43F5E; --aurora-cyan: #06B6D4;
+  --aurora-danger: #F43F5E; --aurora-cyan: #06B6D4; --card: oklch(1 0 0); --card-foreground: oklch(0.145 0 0); --popover: oklch(1 0 0); --popover-foreground: oklch(0.145 0 0); --primary: oklch(0.205 0 0); --primary-foreground: oklch(0.985 0 0); --secondary: oklch(0.97 0 0); --secondary-foreground: oklch(0.205 0 0); --muted: oklch(0.97 0 0); --muted-foreground: oklch(0.556 0 0); --accent: oklch(0.97 0 0); --accent-foreground: oklch(0.205 0 0); --destructive: oklch(0.577 0.245 27.325); --border: oklch(0.922 0 0); --input: oklch(0.922 0 0); --ring: oklch(0.708 0 0); --chart-1: oklch(0.87 0 0); --chart-2: oklch(0.556 0 0); --chart-3: oklch(0.439 0 0); --chart-4: oklch(0.371 0 0); --chart-5: oklch(0.269 0 0); --radius: 0.625rem; --sidebar: oklch(0.985 0 0); --sidebar-foreground: oklch(0.145 0 0); --sidebar-primary: oklch(0.205 0 0); --sidebar-primary-foreground: oklch(0.985 0 0); --sidebar-accent: oklch(0.97 0 0); --sidebar-accent-foreground: oklch(0.205 0 0); --sidebar-border: oklch(0.922 0 0); --sidebar-ring: oklch(0.708 0 0);
 }
 [data-theme="dark"] {
   color-scheme: dark; --background: #0E1020; --foreground: #F7F8FC;
@@ -60,6 +55,35 @@ button:disabled {
   --aurora-sidebar: #111326; --aurora-border: #2B3047;
   --aurora-primary: #8178FF; --aurora-muted: #A8B0C5;
 }
+/* MiChat messaging shell (WhatsApp Web–inspired neutrals + green accent) */
+:root {
+  --chat-accent: #087d79;
+  --chat-accent-hover: #066965;
+  --chat-accent-muted: #34b7a7;
+  --chat-rail: #182b34;
+  --chat-rail-hover: #263e47;
+  --chat-sidebar: #ffffff;
+  --chat-sidebar-header: #f0f2f5;
+  --chat-list-hover: #f5f8f8;
+  --chat-list-active: #eaf3f2;
+  --chat-panel-bg: #f5f7f7;
+  --chat-panel-pattern: #e2e9e8;
+  --chat-unread: #087d79;
+}
+[data-theme="dark"] {
+  --chat-accent: #55d6c2;
+  --chat-accent-hover: #87e6d6;
+  --chat-rail: #101d24;
+  --chat-rail-hover: #22353e;
+  --chat-sidebar: #16252c;
+  --chat-sidebar-header: #20323a;
+  --chat-list-hover: #22363e;
+  --chat-list-active: #2b4249;
+  --chat-panel-bg: #101c22;
+  --chat-panel-pattern: #25363d;
+  --chat-unread: #55d6c2;
+}
+
 @theme inline {
   --color-aurora-background: var(--background);
   --color-aurora-text: var(--foreground);
@@ -69,4 +93,144 @@ button:disabled {
   --color-aurora-muted: var(--aurora-muted);
   --color-aurora-border: var(--aurora-border);
   --color-aurora-sidebar: var(--aurora-sidebar);
+  --color-chat-accent: var(--chat-accent);
+  --color-chat-rail: var(--chat-rail);
+  --color-chat-sidebar: var(--chat-sidebar);
+  --color-chat-panel-bg: var(--chat-panel-bg);
+  --font-heading: var(--font-sans);
+  --font-sans: var(--font-sans);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+.chat-panel-wallpaper {
+  background-color: var(--chat-panel-bg);
+  background-image: var(
+    --chat-wallpaper-image,
+    radial-gradient(
+      circle at 1px 1px,
+      var(--chat-panel-pattern) 1px,
+      transparent 0
+    )
+  );
+  background-size: var(--chat-wallpaper-size, 24px 24px);
+}
+
+:root {
+  --chat-bubble-out: #d9f2ee;
+  --chat-bubble-out-text: #111b21;
+  --chat-bubble-in: #ffffff;
+  --chat-bubble-in-text: #111b21;
+  --chat-composer-bg: #f0f2f5;
+}
+[data-theme="dark"] {
+  --chat-bubble-out: #14534f;
+  --chat-bubble-out-text: #e9edef;
+  --chat-bubble-in: #202c33;
+  --chat-bubble-in-text: #e9edef;
+  --chat-composer-bg: #202c33;
+}
+
+.chat-sidebar-resize-handle {
+  touch-action: none;
+}
+
+.gc-message-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+/* The browser skips paint/layout for offscreen rows without changing scroll anchors. */
+.gc-conversation-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+
+.chat-list-scroll,
+.chat-message-scroll {
+  overscroll-behavior-y: contain;
+  scrollbar-color: var(--chat-panel-pattern) transparent;
+  scrollbar-width: thin;
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
 }

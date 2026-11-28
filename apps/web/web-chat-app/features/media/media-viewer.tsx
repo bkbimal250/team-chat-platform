@@ -1,7 +1,8 @@
 "use client";
+import { AttachmentSave, attachmentName } from "./attachment-save";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { IconButton, iconSize } from "@/components/ui/icon-button";
 import { Attachment, downloadMedia } from "./api";
 
@@ -11,13 +12,16 @@ export function MediaViewer({
   initialUrl,
   token,
   onClose,
+  defaultName,
 }: {
   images: Attachment[];
   initial: Attachment;
   initialUrl: string;
   token: string;
   onClose: () => void;
+  defaultName?: string;
 }) {
+  const [openedAt] = useState(() => new Date().toISOString());
   const [selected, setSelected] = useState(initial);
   const [url, setUrl] = useState(initialUrl);
   const [failed, setFailed] = useState(false);
@@ -93,14 +97,14 @@ export function MediaViewer({
           width={1280}
           height={960}
           src={url}
-          alt={selected.filename}
-          className="max-h-[75vh] max-w-full object-contain"
+          alt="Image preview"
+          className="h-auto w-auto max-h-[75vh] max-w-full object-contain"
           onError={() => setFailed(true)}
         />
       ) : (
-        <p role="status">Loading image…</p>
+        <p role="status">Loading imageâ€¦</p>
       )}
-      <p>{selected.filename}</p>
+      <p>Image</p>
       <div className="flex items-center gap-3">
         <IconButton
           label="Previous image"
@@ -119,18 +123,7 @@ export function MediaViewer({
           <ChevronRight className={iconSize} />
         </IconButton>
         {url && (
-          <a
-            href={url}
-            download={selected.filename}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Download image"
-            title="Download image"
-            className="inline-flex items-center gap-1.5 rounded-lg p-2 hover:bg-white/10"
-          >
-            <Download className={iconSize} aria-hidden />
-            <span className="text-sm">Download</span>
-          </a>
+          <AttachmentSave key={selected.media_id} url={url} defaultName={selected.media_id === initial.media_id && defaultName ? defaultName : attachmentName("image", selected.filename, openedAt)} />
         )}
       </div>
     </div>

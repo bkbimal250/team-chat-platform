@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/workspace/features/auth/auth-provider";
 import { getAccessToken } from "@/lib/auth/session";
 import { deviceApi } from "@/features/devices/api";
@@ -15,9 +15,9 @@ import { ChatSecondaryPanel } from "@/features/chat/chat-secondary-panel";
 import { ConversationPanel } from "@/features/chat/conversation-panel";
 import { NewChatPanel } from "@/features/chat/panels/new-chat-panel";
 import { NewContactPanel } from "@/features/chat/panels/new-contact-panel";
+import { NewGroupPanel } from "@/features/chat/panels/new-group-panel";
 import { ConversationProfileSidebar } from "@/features/chat/conversation-profile-sidebar";
 import { contactTitle } from "@/features/contacts/use-contacts";
-import { EmptyState } from "../ui/empty-state";
 import { MessageCircle } from "lucide-react";
 import { SettingsSecondaryPanel } from "@/features/settings/settings-secondary-panel";
 import { AppShellPanel } from "@/features/settings/app-shell-panel";
@@ -32,6 +32,7 @@ import {
 import { NotificationsListPanel } from "@/features/notifications/notifications-list-panel";
 import { NotificationsDetailPanel } from "@/features/notifications/notifications-detail-panel";
 import { useNotifications } from "@/features/notifications/use-notifications";
+import { useMessageToasts } from "@/features/notifications/use-message-toasts";
 import { WorkspaceListPanel } from "@/features/workspace/workspace-list-panel";
 import { WorkspaceResourceMain } from "@/features/workspace/workspace-resource-main";
 import type { ResourceRemoteAction } from "@/workspace/features/admin/resource-screen";
@@ -41,12 +42,10 @@ import { SecondaryPanel } from "./secondary-panel";
 
 export function DesktopApp({
   onSignedOut,
-  requested,
   initialSection = "chats",
   initialSettingsPage = "Profile",
 }: {
   onSignedOut: () => void;
-  requested: Conversation | null;
   initialSection?: AppSection;
   initialSettingsPage?: string;
 }) {
@@ -68,25 +67,40 @@ export function DesktopApp({
   const [notificationId, setNotificationId] = useState<string | null>(null);
   const [notifPage, setNotifPage] = useState(0);
   const [chatListMode, setChatListMode] = useState<
-    "chats" | "new-chat" | "new-contact"
+    "chats" | "new-chat" | "new-contact" | "new-group"
   >("chats");
   const [contactsListMode, setContactsListMode] = useState<
     "list" | "new-contact"
   >("list");
   const [openingContactId, setOpeningContactId] = useState<string | null>(null);
   const [activeContactId, setActiveContactId] = useState<string | null>(null);
-  const [chatProfileOpen, setChatProfileOpen] = useState(false);
-  const [groupNotice, setGroupNotice] = useState("");
+  const [chatProfileConversationId, setChatProfileConversationId] = useState<
+    string | null
+  >(null);
+  const openChatSearchRef = useRef<() => void>(() => {});
   const notifFeed = useNotifications(notifPage, Boolean(token));
   const selectedNotice =
     notifFeed.rows.find((row) => row.id === notificationId) ?? null;
+  const inboxUnread = useMemo(
+    () => notifFeed.rows.filter((row) => !row.read_at).length,
+    [notifFeed.rows],
+  );
 
   const hasOrg = !!auth.session?.organization_id;
   const personal = !hasOrg;
   const chat = useChatController({
     personal,
     onSignOut: onSignedOut,
-    requested,
+    requested: null,
+  });
+  const { choose: chooseConversation, remember: rememberConversation } = chat;
+
+  useMessageToasts({
+    enabled: Boolean(token) && online,
+    conversations: chat.allConversations,
+    selectedConversationId: chat.selected?.id,
+    socketRef: chat.socketRef,
+    socketGeneration: chat.socketGeneration,
   });
 
   useEffect(() => {
@@ -170,23 +184,37 @@ export function DesktopApp({
           c.matched_user?.display_name === title,
       ) ?? null
     );
-  }, [activeContactId, chat.selected?.title, contactsCtx.store.allItems]);
+  }, [activeContactId, chat.selected, contactsCtx.store.allItems]);
 
   useEffect(() => {
-    setChatProfileOpen(false);
-  }, [chat.selected?.id]);
-
-  const openConversation = useCallback(
-    (row: Conversation) => {
-      chat.choose(row);
+    const openRequestedConversation = (event: Event) => {
+      const conversation = (event as CustomEvent<Conversation>).detail;
+      if (!conversation?.id) return;
+      rememberConversation(conversation);
+      chooseConversation(conversation);
       setSection("chats");
       setChatListMode("chats");
       setMobilePane("main");
-      const url = new URL(window.location.href);
-      url.searchParams.set("conversation", row.id);
-      window.history.replaceState({}, "", url.pathname + url.search);
+    };
+    window.addEventListener(
+      "globalchat:open-conversation",
+      openRequestedConversation,
+    );
+    return () =>
+      window.removeEventListener(
+        "globalchat:open-conversation",
+        openRequestedConversation,
+      );
+  }, [chooseConversation, rememberConversation]);
+
+  const openConversation = useCallback(
+    (row: Conversation) => {
+      chooseConversation(row);
+      setSection("chats");
+      setChatListMode("chats");
+      setMobilePane("main");
     },
-    [chat],
+    [chooseConversation],
   );
 
   const openContactChat = useCallback(
@@ -205,10 +233,10 @@ export function DesktopApp({
         last_message_at: created.last_message_at,
         unread_count: created.unread_count,
       };
+      rememberConversation(row);
       openConversation(row);
-      void chat.load();
     },
-    [chat, openConversation],
+    [openConversation, rememberConversation],
   );
 
   const openContactFromList = useCallback(
@@ -231,20 +259,6 @@ export function DesktopApp({
     },
     [contactsCtx, openContactChat],
   );
-
-  useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("conversation");
-    if (!id || chat.loading) return;
-    const row = chat.conversations.find((c) => c.id === id);
-    if (!row || chat.selected?.id === id) return;
-    const timer = setTimeout(() => openConversation(row), 0);
-    return () => clearTimeout(timer);
-  }, [
-    chat.conversations,
-    chat.loading,
-    chat.selected?.id,
-    openConversation,
-  ]);
 
   const splitSections: AppSection[] = [
     "chats",
@@ -286,7 +300,9 @@ export function DesktopApp({
       />
     );
   }
-  const mobileShowSecondary = splitSections.includes(section) && mobilePane === "list";
+  const mobileShowSecondary =
+    splitSections.includes(section) &&
+    (mobilePane === "list" || (section === "chats" && !chat.selected));
 
   const secondary = (() => {
     switch (section) {
@@ -300,6 +316,20 @@ export function DesktopApp({
             />
           );
         }
+        if (chatListMode === "new-group" && token) {
+          return (
+            <NewGroupPanel
+              personal={personal}
+              token={token}
+              contacts={contactsCtx.store.allItems}
+              onBack={() => setChatListMode("new-chat")}
+              onCreated={(row) => {
+                chat.remember(row);
+                openConversation(row);
+              }}
+            />
+          );
+        }
         if (chatListMode === "new-chat" && token) {
           return (
             <NewChatPanel
@@ -308,18 +338,15 @@ export function DesktopApp({
               store={contactsCtx.store}
               onBack={() => setChatListMode("chats")}
               onNewContact={() => setChatListMode("new-contact")}
-              onNewGroup={() =>
-                setGroupNotice("Group chats are coming soon. Use New chat for direct messages.")
-              }
+              onNewGroup={() => setChatListMode("new-group")}
               onPickContact={(contact) => {
                 setChatListMode("chats");
                 setMobilePane("main");
                 void openContactChat(contact.id);
               }}
               onWorkspaceConversation={(row) => {
-                setChatListMode("chats");
+                chat.remember(row);
                 openConversation(row);
-                void chat.load();
               }}
             />
           );
@@ -328,9 +355,7 @@ export function DesktopApp({
           <ChatSecondaryPanel
             chat={chat}
             onNewChat={() => setChatListMode("new-chat")}
-            onNewGroup={() =>
-              setGroupNotice("Group chats are coming soon. Use New chat for direct messages.")
-            }
+            onNewGroup={() => setChatListMode("new-group")}
           />
         );
       case "contacts":
@@ -435,18 +460,26 @@ export function DesktopApp({
             memberId={chat.memberId}
             socket={chat.socketRef}
             socketGeneration={chat.socketGeneration}
+            connection={chat.connection}
             onBack={() => {
               chat.setMobileOpen(false);
               setMobilePane("list");
             }}
-            onOpenProfile={() => setChatProfileOpen(true)}
+            onOpenProfile={() =>
+              setChatProfileConversationId(chat.selected?.id ?? null)
+            }
+            registerSearchOpener={(open) => {
+              openChatSearchRef.current = open;
+            }}
             profileAside={
-              chatProfileOpen
+              chatProfileConversationId === chat.selected.id
                 ? (
                   <ConversationProfileSidebar
                     conversation={chat.selected}
                     contact={chatContact}
-                    onClose={() => setChatProfileOpen(false)}
+                    token={token}
+                    onSearchInChat={() => openChatSearchRef.current()}
+                    onClose={() => setChatProfileConversationId(null)}
                   />
                 )
                 : null
@@ -502,7 +535,7 @@ export function DesktopApp({
     return <p role="status" className="p-8">Loading account…</p>;
 
   return (
-    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-aurora-background text-aurora-text">
+    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-[var(--chat-panel-bg)] text-aurora-text">
       <ThemeListener />
       {!online && (
         <OfflineBanner message="You're offline. Waiting for your connection…" />
@@ -516,7 +549,8 @@ export function DesktopApp({
             displayName={auth.profile?.display_name || "You"}
             mediaId={auth.profile?.avatar_media_id}
             hasOrg={hasOrg}
-            notificationCount={0}
+            notificationCount={inboxUnread}
+            chatsUnreadCount={chat.unreadTotal}
           />
         </div>
         <div className="flex min-h-0 min-w-0 flex-1">
@@ -526,6 +560,7 @@ export function DesktopApp({
             {secondary}
           </div>
           <MainContent
+            variant={section === "chats" ? "chat" : "default"}
             className={`${mobileShowSecondary ? "hidden md:flex" : "flex"} min-h-0`}
           >
             {main}
@@ -533,7 +568,7 @@ export function DesktopApp({
         </div>
         <nav
           aria-label="Mobile navigation"
-          className="flex shrink-0 items-center justify-around border-t border-aurora-border bg-aurora-surface px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
+          className="flex shrink-0 items-center justify-around border-t border-[color:var(--chat-sidebar-header)] bg-[var(--chat-sidebar)] px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
         >
           {visibleRail
             .filter((i) =>
@@ -546,23 +581,18 @@ export function DesktopApp({
                 aria-label={item.label}
                 title={item.label}
                 onClick={() => selectSection(item.id)}
-                className={`rounded-lg p-2 ${section === item.id ? "text-aurora-primary" : "text-aurora-muted"}`}
+                className={`rounded-lg p-2 transition-colors ${
+                  section === item.id ||
+                  (item.id === "profile" && section === "settings")
+                    ? "text-[var(--chat-accent)]"
+                    : "text-aurora-muted"
+                }`}
               >
                 <item.icon className="size-5" aria-hidden />
               </button>
             ))}
         </nav>
       </div>
-      {groupNotice && (
-        <ConfirmDialog
-          title="Groups"
-          busy={false}
-          onCancel={() => setGroupNotice("")}
-          onConfirm={() => setGroupNotice("")}
-        >
-          {groupNotice}
-        </ConfirmDialog>
-      )}
       {confirm && (
         <ConfirmDialog
           title="Log out of GlobalChat?"
@@ -579,12 +609,25 @@ export function DesktopApp({
 
 function ChatWelcome() {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center bg-[linear-gradient(180deg,var(--aurora-surface-alt)_0%,var(--background)_38%)] p-8">
-      <EmptyState
-        icon={MessageCircle}
-        title="GlobalChat"
-        detail="Select a conversation to start messaging. Your workspace chats stay in sync across devices."
-      />
+    <div className="flex flex-1 flex-col items-center justify-center border-b-[6px] border-[var(--chat-accent)] p-8">
+      <div className="max-w-md text-center">
+        <div
+          className="mx-auto mb-6 grid size-24 place-items-center rounded-full border border-[color:var(--chat-sidebar-header)] bg-[var(--chat-sidebar)] text-[var(--chat-accent)] shadow-sm"
+          aria-hidden
+        >
+          <MessageCircle className="size-12 stroke-[1.25]" />
+        </div>
+        <h1 className="text-[2rem] font-extralight tracking-tight text-aurora-text">
+          GlobalChat Web
+        </h1>
+        <p className="mt-3 text-sm leading-relaxed text-aurora-muted">
+          Send and receive messages without keeping your phone online.
+          Use GlobalChat on your linked devices.
+        </p>
+        <p className="mt-8 text-xs text-aurora-muted">
+          Select a chat from the list to open it here.
+        </p>
+      </div>
     </div>
   );
 }

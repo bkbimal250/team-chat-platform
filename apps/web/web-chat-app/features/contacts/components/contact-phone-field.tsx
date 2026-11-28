@@ -47,7 +47,7 @@ export function ContactPhoneField({
           </select>
         </label>
         <label className="min-w-0 flex-1">
-          <span className="sr-only">Phone</span>
+          <span className="sr-only">Phone number</span>
           <input
             type="tel"
             inputMode="tel"

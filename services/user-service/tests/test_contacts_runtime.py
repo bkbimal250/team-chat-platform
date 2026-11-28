@@ -12,7 +12,39 @@ from redis.asyncio import Redis
 from app.contacts_runtime import identity_lookup, rate_limit
 
 
-def test_real_redis_atomic_identity_ip_limits_ttl_and_cleanup():
+def test_contact_discovery_limits_are_identity_scoped():
+    async def run():
+        class RecordingRedis:
+            def __init__(self):
+                self.calls = []
+
+            async def eval(self, script, key_count, *args):
+                self.calls.append((key_count, args))
+                return 0
+
+        redis = RecordingRedis()
+        request = SimpleNamespace(
+            app=SimpleNamespace(state=SimpleNamespace(contact_redis=redis))
+        )
+        first_identity, second_identity = uuid4(), uuid4()
+        await rate_limit(request, first_identity, 1)
+        await rate_limit(request, second_identity, 1)
+
+        first_keys = redis.calls[0][1][: redis.calls[0][0]]
+        second_keys = redis.calls[1][1][: redis.calls[1][0]]
+        assert first_keys == (
+            f"contacts:requests:identity:{first_identity}",
+            f"contacts:numbers:identity:{first_identity}",
+        )
+        assert second_keys == (
+            f"contacts:requests:identity:{second_identity}",
+            f"contacts:numbers:identity:{second_identity}",
+        )
+
+    asyncio.run(run())
+
+
+def test_real_redis_atomic_identity_limits_ttl_and_cleanup():
     async def run():
         redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
         a, b, c = uuid4(), uuid4(), uuid4()
@@ -22,9 +54,9 @@ def test_real_redis_atomic_identity_ip_limits_ttl_and_cleanup():
             app=SimpleNamespace(state=SimpleNamespace(contact_redis=redis)),
         )
         keys = [
-            f"contacts:{kind}:{scope}:{value}"
+            f"contacts:{kind}:identity:{identity}"
             for kind in ("requests", "numbers")
-            for scope, value in [("identity", a), ("identity", b), ("identity", c), ("ip", ip)]
+            for identity in (a, b, c)
         ]
         try:
             await rate_limit(request, a, 50)
@@ -34,10 +66,8 @@ def test_real_redis_atomic_identity_ip_limits_ttl_and_cleanup():
                 await rate_limit(request, a, 1)
             assert error.value.status_code == 429 and int(error.value.headers["Retry-After"]) > 0
             await rate_limit(request, b, 50)
-            with pytest.raises(HTTPException) as error:
-                await rate_limit(request, c, 1)
-            assert error.value.status_code == 429
-            assert await redis.get(f"contacts:numbers:identity:{c}") is None
+            await rate_limit(request, c, 1)
+            assert await redis.get(f"contacts:numbers:identity:{c}") == "1"
         finally:
             await redis.delete(*keys)
             await redis.aclose()

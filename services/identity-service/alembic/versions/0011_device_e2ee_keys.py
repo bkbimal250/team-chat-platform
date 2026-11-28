@@ -12,6 +12,11 @@ depends_on = None
 
 
 def upgrade():
+    inspector = sa.inspect(op.get_bind())
+    if inspector.has_table("device_e2ee_bundles") and inspector.has_table(
+        "device_one_time_prekeys"
+    ):
+        return
     op.create_table(
         "device_e2ee_bundles",
         sa.Column("device_id", postgresql.UUID(as_uuid=True), nullable=False),
@@ -45,7 +50,6 @@ def upgrade():
         ),
     )
     op.create_index("ix_device_e2ee_identity", "device_e2ee_bundles", ["identity_id"])
-
     op.create_table(
         "device_one_time_prekeys",
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),

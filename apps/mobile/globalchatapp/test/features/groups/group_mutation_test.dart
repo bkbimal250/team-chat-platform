@@ -7,8 +7,8 @@ import 'package:globalchatapp/features/groups/domain/group_repository.dart';
 import 'package:globalchatapp/features/groups/presentation/group_info_controller.dart';
 
 class _Repository implements GroupRepository {
-  _Repository({this.failRemove = false, this.failLeave = false});
-  final bool failRemove, failLeave;
+  _Repository({this.failRemove = false});
+  final bool failRemove;
   int removeCalls = 0, leaveCalls = 0;
 
   @override
@@ -42,7 +42,6 @@ class _Repository implements GroupRepository {
   @override
   Future<void> leaveGroup(String g, String m) async {
     leaveCalls++;
-    if (failLeave) throw StateError('fail');
   }
 
   @override

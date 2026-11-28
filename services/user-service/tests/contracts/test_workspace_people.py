@@ -14,7 +14,7 @@ def test_people_search_returns_tenant_member_id_without_frontend_translation():
 
     class Session:
         async def scalar(self, query):
-            return SimpleNamespace()
+            return user
 
         async def execute(self, query):
             sql = str(query)

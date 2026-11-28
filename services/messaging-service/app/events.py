@@ -126,6 +126,8 @@ async def apply_projection(db, envelope: dict) -> bool:
                     organization_id=organization_id,
                     type=payload["type"],
                     status="ACTIVE",
+                    e2ee_required=payload.get("e2ee_required", False),
+                    disappear_after_seconds=payload.get("disappear_after_seconds"),
                 )
             )
             for member in payload.get("members", []):
@@ -144,6 +146,10 @@ async def apply_projection(db, envelope: dict) -> bool:
             )
             if row and event_type == "conversation.closed.v1":
                 row.status = "CLOSED"
+            if row and "disappear_after_seconds" in payload:
+                row.disappear_after_seconds = payload.get("disappear_after_seconds")
+            if row and "e2ee_required" in payload:
+                row.e2ee_required = payload["e2ee_required"]
         elif event_type.startswith("conversation.member_"):
             member_id = UUID(str(payload["member_id"]))
             row = await db.scalar(

@@ -20,6 +20,15 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Chat navigation
+
+The authenticated chat shell stays at `/`. Selecting a conversation and navigating
+back/forward uses the current tab's history state; conversation IDs are never
+written to the URL. Opening a chat from an external link and restoring a selected
+conversation in a fresh tab are therefore not supported. A refresh in the same
+tab may restore the current browser history entry, but this is not a shareable
+deep link.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

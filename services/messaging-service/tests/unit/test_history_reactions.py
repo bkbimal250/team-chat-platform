@@ -10,13 +10,23 @@ from app.security import Principal
 
 
 class HistoryDb:
+    def begin(self):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
     async def scalars(self, query):
         self.query = query
+        if "ORDER BY messages.sequence ASC" in str(query):
+            rows = [3, 4]
+        else:
+            rows = [2, 1]
         return SimpleNamespace(
-            all=lambda: [
-                SimpleNamespace(id=uuid4(), sequence=2),
-                SimpleNamespace(id=uuid4(), sequence=1),
-            ]
+            all=lambda: [SimpleNamespace(id=uuid4(), sequence=sequence) for sequence in rows]
         )
 
 
@@ -56,14 +66,32 @@ async def test_history_uses_sequence_cursor_order_and_limit(monkeypatch):
     async def empty_reactions(*_):
         return {}
 
+    expire_calls = []
+
+    async def skip_expire(*_args, **_kwargs):
+        expire_calls.append(1)
+        return 0
+
+    monkeypatch.setattr("app.expiry.expire_due_messages", skip_expire)
     monkeypatch.setattr(main, "reactions_for_messages", empty_reactions)
-    monkeypatch.setattr(main, "message_view", lambda message, _: {"sequence": message.sequence})
+
+    async def no_hidden(*_):
+        return set()
+
+    monkeypatch.setattr(main, "hidden_message_ids", no_hidden)
+    monkeypatch.setattr(
+        main, "message_view", lambda message, _, **_kwargs: {"sequence": message.sequence}
+    )
     db = HistoryDb()
     p = Principal(uuid4(), uuid4(), uuid4(), uuid4())
-    rows = await main.history(uuid4(), before_sequence=10, after_sequence=2, limit=500, p=p, db=db)
+    rows = await main.history(uuid4(), after_sequence=2, limit=500, p=p, db=db)
     sql = str(db.query)
-    assert [row["sequence"] for row in rows] == [1, 2]
-    assert "ORDER BY messages.sequence DESC" in sql and "LIMIT" in sql
+    assert [row["sequence"] for row in rows] == [3, 4]
+    assert "ORDER BY messages.sequence ASC" in sql and "LIMIT" in sql
+    assert expire_calls == []
+    await main.history(uuid4(), p=p, db=db)
+    assert "ORDER BY messages.sequence DESC" in str(db.query)
+    assert expire_calls == [1]
 
 
 @pytest.mark.asyncio

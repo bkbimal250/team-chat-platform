@@ -23,9 +23,10 @@ it("registers a personal account without company fields through Gateway", async 
   render(<AuthProvider><PasswordAuth registration /></AuthProvider>);
   expect(screen.queryByLabelText("Company name")).toBeNull();
   const user = userEvent.setup({ delay: null });
+  await user.click(screen.getByLabelText("Phone number")); await user.paste("9876543210");
+  await user.click(screen.getByRole("button", { name: "Continue" }));
   await user.click(screen.getByLabelText("Your name")); await user.paste("Personal User");
   await user.click(screen.getByLabelText("Email")); await user.paste("person@example.test");
-  await user.click(screen.getByLabelText("Phone number")); await user.paste("9876543210");
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await user.click(screen.getByLabelText("Password")); await user.paste("Secure personal password!");
   await user.click(screen.getByLabelText("Confirm password")); await user.paste("Secure personal password!");

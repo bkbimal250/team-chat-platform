@@ -39,3 +39,16 @@ async def test_expired_qr_challenge_is_rejected_before_authorization():
         )
 
     assert challenge.status == QRStatus.EXPIRED
+
+
+@pytest.mark.asyncio
+async def test_qr_consume_cannot_bypass_authorization():
+    challenge = SimpleNamespace(
+        public_challenge_id=uuid4(),
+        status=QRStatus.PENDING,
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+    )
+    with pytest.raises(DomainError, match="QR_CHALLENGE_NOT_AUTHORIZED"):
+        await QRService(None).consume(
+            Db(challenge), challenge.public_challenge_id, "secret", "ip", "ua", "c"
+        )

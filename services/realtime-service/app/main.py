@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 from contextlib import suppress
 from uuid import UUID
@@ -8,7 +9,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 
-from app.auth import authenticate
+from app.auth import Principal, authenticate
 from app.authorization import ConversationAuthorizer
 from app.core import ProtocolError, settings
 from app.e2ee_distribution import E2eeDistributionBroadcaster
@@ -16,9 +17,11 @@ from app.org_membership import OrgMembershipStore, RedisOrgMembershipStore
 from app.presence import PresenceService
 from app.registry import RedisMetadataRegistry, Registry
 from app.runtime import Runtime
+from app.session_denylist import REVOKED, UNAVAILABLE, check_session
 from app.typing import TypingBroadcaster
 
 app = FastAPI(title="realtime-service")
+logger = logging.getLogger(__name__)
 # Avoid loading Settings (and .env production validation) at import time; startup rebinds when configured.
 registry = Registry(100, instance_id="local")
 membership_store = OrgMembershipStore()
@@ -30,6 +33,7 @@ delivery_task: asyncio.Task | None = None
 redis_pubsub = None
 redis_client: Redis | None = None
 typing_broadcaster = TypingBroadcaster(registry, lambda p, cid: authorizer.authorize(p, cid))
+pending_authentications = asyncio.Semaphore(64)
 e2ee_broadcaster = E2eeDistributionBroadcaster(
     registry, lambda p, cid: authorizer.authorize(p, cid)
 )
@@ -105,6 +109,14 @@ async def _listen_for_deliveries(pubsub):
                 channel = channel.decode()
             if channel == "realtime:workspace-revocations":
                 await _apply_workspace_revocation(data)
+            elif channel == "realtime:presence-events":
+                if data.get("source") != settings().instance_id:
+                    await registry.broadcast_presence(
+                        UUID(data["identity_id"]),
+                        data["online"] is True,
+                        presence_service.authorize_watch,
+                        presence_service.last_seen,
+                    )
             else:
                 await _deliver_remote(data)
         except (KeyError, TypeError, ValueError, json.JSONDecodeError):
@@ -145,7 +157,22 @@ async def startup():
     presence_service.redis = redis_client
 
     async def notify_presence(identity_id: UUID, online: bool):
-        await registry.broadcast_presence(identity_id, online, presence_service.authorize_watch)
+        await registry.broadcast_presence(
+            identity_id,
+            online,
+            presence_service.authorize_watch,
+            presence_service.last_seen,
+        )
+        await redis_client.publish(
+            "realtime:presence-events",
+            json.dumps(
+                {
+                    "source": configured.instance_id,
+                    "identity_id": str(identity_id),
+                    "online": online,
+                }
+            ),
+        )
 
     presence_service._notify_watchers_callback = notify_presence
     typing_broadcaster = TypingBroadcaster(registry, lambda p, cid: authorizer.authorize(p, cid))
@@ -154,6 +181,7 @@ async def startup():
     await redis_pubsub.subscribe(
         f"realtime:instance:{configured.instance_id}:deliveries",
         "realtime:workspace-revocations",
+        "realtime:presence-events",
     )
     delivery_task = asyncio.create_task(_listen_for_deliveries(redis_pubsub))
 
@@ -205,6 +233,7 @@ async def client_event(connection, frame: dict):
         if event_type == "subscribe":
             await registry.subscribe(connection, conversation_id)
         else:
+            await typing_broadcaster.stop(connection, conversation_id)
             await registry.unsubscribe(connection, conversation_id)
         return {"version": 1, "type": event_type + ".ok", "conversation_id": str(conversation_id)}
     if event_type in {"typing.start", "typing.stop"}:
@@ -217,7 +246,7 @@ async def client_event(connection, frame: dict):
         await typing_broadcaster.update(connection, conversation_id, event_type == "typing.start")
         return {"version": 1, "type": event_type + ".ok"}
     if event_type == "presence.heartbeat":
-        await presence_service.touch(connection.principal)
+        await presence_service.touch(connection.principal, connection_id=connection.id)
         await registry.refresh(connection)
         return {"version": 1, "type": event_type + ".ok"}
     if event_type == "presence.subscribe":
@@ -228,9 +257,17 @@ async def client_event(connection, frame: dict):
         identity_ids = [UUID(value) for value in values]
         snapshots = []
         for identity_id in identity_ids:
-            await presence_service.authorize_watch(connection.principal, identity_id)
+            try:
+                allow_last_seen = await presence_service.authorize_watch(
+                    connection.principal, identity_id
+                )
+            except ProtocolError:
+                snapshots.append({"identity_id": str(identity_id), "online": False})
+                continue
             registry.watch_presence(connection, identity_id)
-            snapshots.append(await presence_service.snapshot(identity_id))
+            snapshots.append(
+                await presence_service.snapshot(identity_id, allow_last_seen=allow_last_seen)
+            )
         return {"version": 1, "type": "presence.snapshot.v1", "identities": snapshots}
     if event_type == "e2ee.sender_key_distribution":
         await ensure_workspace_active(connection.principal)
@@ -253,20 +290,75 @@ async def client_event(connection, frame: dict):
     raise ProtocolError("PROTOCOL_INVALID", "Unsupported client event.")
 
 
+async def authenticate_realtime_socket(websocket: WebSocket) -> Principal | None:
+    if pending_authentications.locked():
+        logger.warning("realtime websocket rejected reason=auth_capacity")
+        await websocket.close(code=1013, reason="Authentication capacity reached")
+        return None
+    await pending_authentications.acquire()
+    try:
+        await websocket.accept()
+        if not accepting_connections or runtime.state != "RUNNING":
+            logger.info("realtime websocket rejected reason=service_unavailable")
+            await websocket.close(code=1012, reason="Realtime service unavailable")
+            return None
+        try:
+            raw = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+        except asyncio.TimeoutError:
+            logger.info("realtime websocket rejected reason=auth_timeout")
+            await websocket.close(code=4401, reason="Authentication required")
+            return None
+        except WebSocketDisconnect:
+            return None
+        if len(raw.encode()) > settings().max_frame_bytes:
+            await websocket.close(code=4400, reason="Authentication frame too large")
+            return None
+        try:
+            auth_frame = json.loads(raw)
+            if (
+                not isinstance(auth_frame, dict)
+                or auth_frame.get("version") != 1
+                or auth_frame.get("type") != "connection.authenticate.v1"
+            ):
+                raise ValueError("Invalid authentication frame")
+            token = auth_frame.get("access_token")
+            if not isinstance(token, str) or not token:
+                raise ValueError("Invalid authentication token")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            logger.info("realtime websocket rejected reason=invalid_auth_frame")
+            await websocket.close(code=4401, reason="Authentication required")
+            return None
+        try:
+            principal = authenticate(token)
+        except ProtocolError as exc:
+            logger.info("realtime websocket rejected reason=%s", exc.code.lower())
+            await websocket.close(code=4401, reason="Authentication failed")
+            return None
+        revocation = await check_session(
+            redis_client,
+            principal.session_id,
+            required=settings().app_env == "production",
+        )
+        if revocation == REVOKED:
+            logger.info("realtime websocket rejected reason=session_revoked")
+            await websocket.close(code=4403, reason="Session revoked")
+            return None
+        if revocation == UNAVAILABLE:
+            logger.warning("realtime websocket rejected reason=revocation_check_unavailable")
+            await websocket.close(code=1013, reason="Session validation unavailable")
+            return None
+        return principal
+    finally:
+        pending_authentications.release()
+
+
 @app.websocket("/api/v1/realtime")
 async def realtime(websocket: WebSocket):
-    if not accepting_connections or runtime.state != "RUNNING":
-        await websocket.close(code=1012)
+    principal = await authenticate_realtime_socket(websocket)
+    if principal is None:
         return
-    token = websocket.query_params.get("token", "")
-    try:
-        principal = authenticate(token)
-    except ProtocolError:
-        await websocket.close(code=1008)
-        return
-    await websocket.accept()
     connection = await registry.register(principal)
-    await presence_service.touch(principal)
+    await presence_service.touch(principal, connection_id=connection.id)
     await registry.enqueue(
         connection,
         {
@@ -293,7 +385,7 @@ async def realtime(websocket: WebSocket):
     finally:
         sender_task.cancel()
         await typing_broadcaster.remove(connection)
-        await presence_service.clear(principal)
+        await presence_service.clear(principal, connection.id)
         await registry.remove(connection.id)
 
 
@@ -303,6 +395,7 @@ async def shutdown():
     accepting_connections = False
     await typing_broadcaster.close()
     for connection in list(registry.connections.values()):
+        await presence_service.clear(connection.principal, connection.id)
         await registry.remove(connection.id)
     if delivery_task:
         delivery_task.cancel()

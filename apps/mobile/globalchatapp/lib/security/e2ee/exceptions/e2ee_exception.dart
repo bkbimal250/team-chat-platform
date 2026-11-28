@@ -31,5 +31,5 @@ final class E2eeStorageException extends E2eeException {
 }
 
 final class E2eeSessionException extends E2eeException {
-  const E2eeSessionException(String detail) : super(detail);
+  const E2eeSessionException(super.message);
 }

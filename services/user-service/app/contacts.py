@@ -250,6 +250,7 @@ async def eligible(session, requester, results):
     return {
         r["digest"]: {
             "user_id": str(profiles[r["identity_id"]][0].id),
+            "identity_id": str(profiles[r["identity_id"]][0].identity_id),
             "display_name": profiles[r["identity_id"]][0].display_name,
             "avatar_media_id": str(active_avatar(profiles[r["identity_id"]][0]))
             if active_avatar(profiles[r["identity_id"]][0])
@@ -313,7 +314,6 @@ async def listing(
     if set(request.query_params) - {"limit", "after"}:
         raise HTTPException(422, "Unsupported contact query.")
     user = await owner(session, context)
-    await rate_limit(request, context.identity_id)
     query = (
         select(Contact)
         .where(Contact.owner_user_id == user.id)
@@ -389,7 +389,6 @@ async def get(
 ):
     user = await owner(session, context)
     row = await owned(session, user, contact_id)
-    await rate_limit(request, context.identity_id)
     return (await render(request, session, user, [row]))[0]
 
 
@@ -403,8 +402,8 @@ async def update(
 ):
     user = await owner(session, context)
     row = await owned(session, user, contact_id)
-    await rate_limit(request, context.identity_id, 1 if body.phone else 0)
     if body.phone:
+        await rate_limit(request, context.identity_id, 1)
         result = await identity_lookup(
             request, {"phones": [{"phone": body.phone, "country": body.country}]}
         )
@@ -438,7 +437,6 @@ async def delete(
 ):
     user = await owner(session, context)
     row = await owned(session, user, contact_id)
-    await rate_limit(request, context.identity_id)
     await session.delete(row)
     await session.commit()
     return {"deleted": True}
@@ -561,5 +559,26 @@ async def presence_permission(
     viewer = await session.scalar(select(User).where(User.identity_id == body.identity_id))
     target = await session.scalar(select(User).where(User.identity_id == body.target_identity_id))
     if viewer is None or target is None:
+        return {"allowed": False, "last_seen_allowed": False}
+    online = await visible(session, viewer, target, request, "online_status_visibility")
+    last_seen = online and await visible(session, viewer, target, request, "last_seen_visibility")
+    return {"allowed": online, "last_seen_allowed": last_seen}
+
+
+@internal_router.post("/group-invitation-permission", include_in_schema=False)
+async def group_invitation_permission(
+    body: PresencePermission, request: Request, session: AsyncSession = Depends(db)
+):
+    from app.profile_photos import visible
+
+    inviter = await session.scalar(select(User).where(User.identity_id == body.identity_id))
+    recipient = await session.scalar(
+        select(User).where(User.identity_id == body.target_identity_id)
+    )
+    if inviter is None or recipient is None:
         return {"allowed": False}
-    return {"allowed": await visible(session, viewer, target, request, "online_status_visibility")}
+    return {
+        "allowed": await visible(
+            session, inviter, recipient, request, "group_invitation_visibility"
+        )
+    }

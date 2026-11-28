@@ -7,7 +7,6 @@ import '../../../components/ui/gc_loading.dart';
 import '../../../services/api/models/contact_models.dart';
 import '../../../services/api/providers/api_providers.dart';
 import '../../../theme/tokens/gc_spacing.dart';
-import '../data/conversations_repository.dart';
 import '../application/chats_controller.dart';
 
 final _contactsProvider = FutureProvider<List<ContactDto>>((ref) async {

@@ -69,6 +69,10 @@ async def visible(session, viewer, owner, request=None, field="profile_photo_vis
     if blocked:
         return False
     privacy = await session.get(UserPrivacySettings, owner.id)
+    from app.privacy import excluded_user_ids
+
+    if viewer.id in excluded_user_ids(getattr(privacy, "privacy_exceptions", None), field):
+        return False
     mode = getattr(privacy, field) if privacy else "NOBODY"
     if mode == "EVERYONE":
         return True

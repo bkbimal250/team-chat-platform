@@ -2,13 +2,14 @@ import 'dart:typed_data';
 
 import '../../security/e2ee/services/attachment_crypto_service.dart';
 import '../../services/api/media/media_api.dart';
+
 /// Encrypt locally, upload ciphertext bytes, return media id for E2EE payload JSON.
 class EncryptedMediaUpload {
   EncryptedMediaUpload({
     AttachmentCryptoService? attachmentCrypto,
     required MediaApi mediaApi,
-  })  : _attachmentCrypto = attachmentCrypto ?? AttachmentCryptoService(),
-        _mediaApi = mediaApi;
+  }) : _attachmentCrypto = attachmentCrypto ?? AttachmentCryptoService(),
+       _mediaApi = mediaApi;
 
   final AttachmentCryptoService _attachmentCrypto;
   final MediaApi _mediaApi;
@@ -19,31 +20,34 @@ class EncryptedMediaUpload {
     required String filename,
     required String contentType,
     required Uint8List plaintext,
+    void Function(int sent, int total)? onProgress,
   }) async {
-    final encrypted = _attachmentCrypto.encryptBytes(plaintext);
+    final encrypted = await _attachmentCrypto.encryptBytes(plaintext);
     final session = await _mediaApi.initiateUpload(
       conversationId: conversationId,
       mediaType: mediaType,
-      filename: filename,
+      filename: 'encrypted.bin',
       mimeType: 'application/octet-stream',
       sizeBytes: encrypted.ciphertext.length,
     );
-    await _mediaApi.putEncryptedBytes(
-      uploadUrl: session.uploadUrl,
+    await _mediaApi.uploadSessionBytes(
+      session: session,
       bytes: Uint8List.fromList(encrypted.ciphertext),
-      contentType: 'application/octet-stream',
-      requiredHeaders: session.requiredHeaders,
+      onProgress: onProgress,
     );
-    await _mediaApi.completeUpload(session.mediaId);
     return (
       mediaId: session.mediaId,
       mediaMeta: {
         'media_id': session.mediaId,
+        'media_type': mediaType,
         'content_type': contentType,
         'filename': filename,
         'nonce': encrypted.nonce,
         'file_key': encrypted.fileKey,
         'encrypted': true,
+        'algorithm': 'AES-256-GCM',
+        'chunk_size': AttachmentCryptoService.chunkSize,
+        'size_bytes': plaintext.length,
       },
     );
   }

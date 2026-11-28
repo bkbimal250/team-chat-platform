@@ -18,9 +18,9 @@ class ConversationsApi {
       final response = await _client.dio.get<List<dynamic>>(
         '/api/v1/conversations',
         queryParameters: {
-          if (type != null) 'type': type,
-          if (archived != null) 'archived': archived,
-          if (pinned != null) 'pinned': pinned,
+          'type': ?type,
+          'archived': ?archived,
+          'pinned': ?pinned,
         },
       );
       return (response.data ?? [])
@@ -54,7 +54,7 @@ class ConversationsApi {
         data: {
           'title': title,
           'member_ids': memberIds,
-          if (description != null) 'description': description,
+          'description': ?description,
         },
       );
       return ConversationDto.fromJson(response.data!);
@@ -74,7 +74,7 @@ class ConversationsApi {
         data: {
           'title': title,
           'member_ids': memberIds,
-          if (description != null) 'description': description,
+          'description': ?description,
         },
       );
       return ConversationDto.fromJson(response.data!);
@@ -153,6 +153,42 @@ class ConversationsApi {
       await _client.dio.post<void>(
         '/api/v1/conversations/$conversationId/members/$memberId/promote',
       );
+    } on DioException catch (e) {
+      throw apiExceptionFromDio(e) ?? e;
+    }
+  }
+
+  Future<void> patchState(
+    String conversationId, {
+    bool? isPinned,
+    bool? isArchived,
+    bool? isMutedForever,
+  }) async {
+    try {
+      await _client.dio.patch<void>(
+        '/api/v1/conversations/$conversationId/state',
+        data: {
+          'is_pinned': ?isPinned,
+          'is_archived': ?isArchived,
+          'is_muted_forever': ?isMutedForever,
+          if (isMutedForever != null) 'muted_until': null,
+        },
+      );
+    } on DioException catch (e) {
+      throw apiExceptionFromDio(e) ?? e;
+    }
+  }
+
+  Future<ConversationDto> setDisappearing(
+    String conversationId,
+    int? seconds,
+  ) async {
+    try {
+      final response = await _client.dio.patch<Map<String, dynamic>>(
+        '/api/v1/conversations/$conversationId/disappearing',
+        data: {'disappear_after_seconds': seconds},
+      );
+      return ConversationDto.fromJson(response.data!);
     } on DioException catch (e) {
       throw apiExceptionFromDio(e) ?? e;
     }

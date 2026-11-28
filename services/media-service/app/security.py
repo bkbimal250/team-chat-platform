@@ -64,7 +64,7 @@ async def authorize_conversation(principal: Principal, conversation_id: UUID):
     if not principal.authorization:
         if not can_access(principal, conversation_id):
             raise HTTPException(403, "conversation access denied")
-        return
+        return False
     import asyncio
     import json
     from urllib.error import HTTPError, URLError
@@ -110,6 +110,9 @@ async def authorize_conversation(principal: Principal, conversation_id: UUID):
                     or data.get("user_id") != str(principal.user_id)
                 ):
                     raise HTTPException(403, "conversation access denied")
+                if not isinstance(data.get("e2ee_required"), bool):
+                    raise HTTPException(503, "conversation encryption state is unavailable")
+                return data["e2ee_required"]
         except HTTPError as exc:
             raise HTTPException(
                 403 if exc.code in {401, 403, 404} else 503,
@@ -118,4 +121,4 @@ async def authorize_conversation(principal: Principal, conversation_id: UUID):
         except (URLError, TimeoutError, ValueError):
             raise HTTPException(503, "conversation authorization unavailable") from None
 
-    await asyncio.to_thread(check)
+    return await asyncio.to_thread(check)
